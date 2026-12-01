@@ -588,6 +588,8 @@ C_BRIGHT_RED = "\033[91m"
 C_WHITE = "\033[37m"
 C_BRIGHT_WHITE = "\033[97m"
 
+WINDOW_HELP = "keep a write claim’s activity window until timeout"
+
 # Deterministic positional badge palette for multi-option listings
 # 1st: Cyan, 2nd: Green, 3rd: Blue, 4th: Red, 5th: Magenta, 6th: Violet, etc.
 # Note: Yellow is intentionally omitted to reserve it exclusively for directory/folder glyphs.
@@ -969,7 +971,7 @@ def print_top_help(
 		help_style.Row("--json", Icons.NOT_AVAILABLE, "export to stdout (for piping to jq, grep, etc.)"),
 		help_style.Row("--at", Icons.INFO, "project export history at an offset-explicit ISO-8601 timestamp"),
 		help_style.Row("--wwwa", Icons.SUCCESS if wwwa else Icons.NOT_AVAILABLE, "operate on all 4 pits (Person, Object, Place, Activity)"),
-		help_style.Row("-w, --window", Icons.INFO, "keep the activity window until timeout"),
+		help_style.Row("-w, --window", Icons.INFO, WINDOW_HELP),
 		help_style.Row("-x, --id-exists", Icons.INFO, "seed only: require every ID to exist in living state"),
 		help_style.Row("--patch", Icons.INFO, "alias for --id-exists"),
 	])
@@ -1170,7 +1172,7 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 		help_style.Row("Global options:", "", ""),
 		help_style.Row("-c, --cloud <name>", Icons.FOLDER, "", _help_cloud_providers()),
 		help_style.Row("-r, --pitroot <tenant>", Icons.FOLDER, "root folder or tenant"),
-		help_style.Row("-w, --window", Icons.INFO, "keep the activity window until timeout"),
+		help_style.Row("-w, --window", Icons.INFO, WINDOW_HELP),
 		help_style.Row("-b, --debug", Icons.INFO, "enable debug output"),
 		help_style.Row("-n, --nologo", Icons.BANNER, "do not display the banner"),
 		help_style.Row("-h, --help", Icons.HELP, "print command usage"),
@@ -1202,12 +1204,10 @@ def print_retain_window_help(nologo: bool = False, use_color: bool = True) -> No
 
 	sys.stdout.write(f"{color('Lifecycle & Behavior:', C_BOLD + C_GREEN, use_color)}\n")
 	sys.stdout.write(
-		f"  By default, every finite {prog} operation registers an ephemeral process activity flag\n"
-		"  ({Machine}-{Process}-{PID}.flag) during execution to announce its presence across cloud\n"
-		"  drives, and cleanly self-deletes its flag upon process exit (CR024).\n\n"
-		f"  When --window is specified, {prog} deliberately preserves the owned activity flag\n"
-		"  on disk upon exit, leaving it active until its 60-second lease window expires naturally.\n"
-		"  (Retained for backward compatibility; scheduled for retirement in the next major release).\n\n"
+		f"  A successful {prog} write claim creates a PID-specific activity flag.\n"
+		"  Read-only exports leave activity flags untouched. By default the CLI removes its\n"
+		"  own flag when the command finishes (CR024). With --window the flag stays active\n"
+		"  until timeout. The writer still returns the master ticket after saving.\n\n"
 	)
 
 	sys.stdout.write(f"{color('Specification & Documentation:', C_BOLD + C_GREEN, use_color)}\n")
@@ -1272,7 +1272,7 @@ def build_parser(prog: str | None = None) -> JsonPitArgumentParser:
 		"-w", "--window", "--retain-window", dest="retain_window",
 		action="store_true",
 		default=argparse.SUPPRESS,
-		help="Keep the activity window until timeout",
+		help=WINDOW_HELP,
 	)
 	common_parser.add_argument(
 		"-n", "--nologo",

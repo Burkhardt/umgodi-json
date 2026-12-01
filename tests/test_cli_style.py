@@ -136,7 +136,7 @@ def test_help_uses_invoked_command(prog, other, monkeypatch, capsys) -> None:
 		(["add", "-h"], "Use del-prop to remove a property."),
 		(["del", "-h"], f"Usage: {prog} delete-item "),
 		(["del-prop", "-h"], f"Usage: {prog} delete-property "),
-		(["--retain-window", "-h"], f"every finite {prog} operation"),
+		(["--retain-window", "-h"], f"A successful {prog} write claim"),
 	]:
 		assert main(args) == 0
 		output = capsys.readouterr().out
