@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import re
 from typing import Any
 
 # .NET ticks: 100-nanosecond intervals since 0001-01-01 00:00:00 UTC
@@ -15,6 +16,23 @@ TICKS_PER_MICROSECOND = 10
 TICKS_PER_SECOND = 10_000_000
 TICKS_AT_UNIX_EPOCH = 621_355_968_000_000_000
 UNIX_EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+class _TickTimestamp(datetime.datetime):
+	"""A UTC instant read from .NET with a nonzero seventh fractional digit."""
+	tick: int
+
+	def __deepcopy__(self, memo: dict) -> _TickTimestamp:
+		return self
+
+
+def _with_tick(utc: datetime.datetime, tick: int) -> datetime.datetime:
+	if not tick:
+		return utc
+	value = _TickTimestamp(utc.year, utc.month, utc.day, utc.hour, utc.minute,
+		utc.second, utc.microsecond, tzinfo=datetime.timezone.utc)
+	value.tick = tick
+	return value
 
 
 def utcnow() -> datetime.datetime:
@@ -33,14 +51,14 @@ def datetime_to_utc_ticks(dt: datetime.datetime) -> int:
 		dt = dt.astimezone(datetime.timezone.utc)
 	diff = dt - UNIX_EPOCH
 	total_microseconds = diff.days * 86_400_000_000 + diff.seconds * 1_000_000 + diff.microseconds
-	return TICKS_AT_UNIX_EPOCH + (total_microseconds * TICKS_PER_MICROSECOND)
+	return TICKS_AT_UNIX_EPOCH + total_microseconds * TICKS_PER_MICROSECOND + getattr(dt, "tick", 0)
 
 
 def utc_ticks_to_datetime(ticks: int) -> datetime.datetime:
 	"""Converts .NET UtcTicks back to a timezone-aware UTC datetime."""
 	diff_ticks = ticks - TICKS_AT_UNIX_EPOCH
 	diff_microseconds = diff_ticks // TICKS_PER_MICROSECOND
-	return UNIX_EPOCH + datetime.timedelta(microseconds=diff_microseconds)
+	return _with_tick(UNIX_EPOCH + datetime.timedelta(microseconds=diff_microseconds), diff_ticks % TICKS_PER_MICROSECOND)
 
 
 def format_iso_timestamp(dt: datetime.datetime) -> str:
@@ -54,7 +72,7 @@ def format_iso_timestamp(dt: datetime.datetime) -> str:
 	else:
 		dt = dt.astimezone(datetime.timezone.utc)
 	base = dt.strftime("%Y-%m-%dT%H:%M:%S")
-	return f"{base}.{dt.microsecond:06d}0Z"
+	return f"{base}.{dt.microsecond:06d}{getattr(dt, 'tick', 0)}Z"
 
 
 def parse_iso_timestamp(ts: str) -> datetime.datetime:
@@ -68,7 +86,8 @@ def parse_iso_timestamp(ts: str) -> datetime.datetime:
 	dt = datetime.datetime.fromisoformat(clean_ts)
 	if dt.tzinfo is None:
 		dt = dt.replace(tzinfo=datetime.timezone.utc)
-	return dt.astimezone(datetime.timezone.utc)
+	fraction = re.search(r"T\d\d:\d\d:\d\d[.,]\d{6}(\d)", clean_ts)
+	return _with_tick(dt.astimezone(datetime.timezone.utc), int(fraction[1]) if fraction else 0)
 
 
 def canonical_json(obj: Any) -> str:

@@ -37,7 +37,7 @@
 					ExpectStdoutContains: "Tombstoned property 'Profile.Tier' on entity 'Nomsa'"
 				},
 				{
-					Command: "jpit grep '^Nomsa$' Employees -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Employees Nomsa -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Nomsa",
@@ -68,7 +68,7 @@
 					ExpectCode: 0
 				},
 				{
-					Command: "jpit grep '^Nomsa$' Employees -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Employees Nomsa -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Nomsa",
@@ -96,7 +96,7 @@
 					ExpectStdoutContains: '"Role": "Lead Architect"'
 				},
 				{
-					Command: "jpit grep '^Nomsa$' Employees -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Employees Nomsa -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Nomsa",
@@ -121,7 +121,7 @@
 				},
 				{
 					// Verify current state is mutated
-					Command: "jpit grep '^Nomsa$' Employees -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Employees Nomsa -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Nomsa",
@@ -130,7 +130,7 @@
 				},
 				{
 					// Verify point-in-time projection via Python jpit
-					Command: "python3 -c \"from pathlib import Path; import subprocess; ts = (Path('{PitRoot}') / 'snap_time.txt').read_text().strip(); res = subprocess.run(['jpit', '-r', '{RootName}', 'grep', '^Nomsa$', 'Employees', '-e', '-p', 'Id', '--jq', '.[0]', '--at', ts], capture_output=True, text=True); assert res.returncode == 0; assert 'Lead Architect' in res.stdout, f'Expected Lead Architect, got: {res.stdout}'\"",
+					Command: "python3 -c \"from pathlib import Path; import subprocess; ts = (Path('{PitRoot}') / 'snap_time.txt').read_text().strip(); res = subprocess.run(['jpit', 'get', 'Employees', 'Nomsa', '-r', '{PitRoot}', '--at', ts], capture_output=True, text=True); assert res.returncode == 0; assert 'Lead Architect' in res.stdout, f'Expected Lead Architect, got: {res.stdout}'\"",
 					ExpectCode: 0
 				},
 				{
@@ -149,12 +149,11 @@
 					ExpectStdoutContains: "Tombstoned entity 'Nomsa' in Pit 'Employees'"
 				},
 				{
-					Command: "jpit grep '^Nomsa$' Employees -e -p Id -r {PitRoot} --jq '.[0]'",
-					ExpectCode: 0,
-					ExpectStdoutContains: "null"
+					Command: "jpit get Employees Nomsa -r {PitRoot}",
+					ExpectCode: 1
 				},
 				{
-					Command: "jpit grep '^Nomsa$' Employees -e -p Id -r {PitRoot} --jq '.[0]' --with-deleted",
+					Command: "jpit get Employees Nomsa -r {PitRoot} --with-deleted",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Nomsa",
@@ -163,7 +162,7 @@
 				},
 				{
 					// Time-travel before deletion still projects live entity
-					Command: "python3 -c \"import json, subprocess; from pathlib import Path; ts = (Path('{PitRoot}') / 'snap_time.txt').read_text().strip(); res = subprocess.run(['jpit', '-r', '{RootName}', 'grep', '^Nomsa$', 'Employees', '-e', '-p', 'Id', '--jq', '.[0]', '--at', ts], capture_output=True, text=True); assert res.returncode == 0; d = json.loads(res.stdout); assert d['Id'] == 'Nomsa' and d['Role'] == 'Lead Architect' and d['Deleted'] is False\"",
+					Command: "python3 -c \"import json, subprocess; from pathlib import Path; ts = (Path('{PitRoot}') / 'snap_time.txt').read_text().strip(); res = subprocess.run(['jpit', 'get', 'Employees', 'Nomsa', '-r', '{PitRoot}', '--at', ts], capture_output=True, text=True); assert res.returncode == 0; d = json.loads(res.stdout); assert d['Id'] == 'Nomsa' and d['Role'] == 'Lead Architect' and d['Deleted'] is False\"",
 					ExpectCode: 0
 				}
 			]

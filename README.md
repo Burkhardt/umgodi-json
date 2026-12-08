@@ -225,7 +225,8 @@ jpit grep "Burkhardt" --root AIA
 jpit grep "Jazz" Person --json | jq '.[].Genre'
 
 # Inspect current state and fragment history:
-jpit export Person -r ./AfricaStage --json | jq '.[] | select(.Id == "Rainer")'
+jpit get Person Rainer -r ./AfricaStage
+jpit get Person -r ./AfricaStage --where "Address.Zip == '8001'" --select Id,Email,Address.Zip
 jpit history Person Rainer -r ./AfricaStage
 
 # Add sparse fragments from a file or stdin. Existing attributes survive omission.

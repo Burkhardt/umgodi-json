@@ -53,7 +53,7 @@
 			Steps: [
 				{
 					// Python jpit merges both branches: Status: Online (B wins), MemoryGB: 128 (A preserved), GPU: H100 (B added), Cores: 32 (Baseline preserved)
-					Command: "jpit grep '^Server1$' Assets -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Assets Server1 -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Server1",
@@ -67,7 +67,7 @@
 				},
 				{
 					// Second entity from Branch B is also present
-					Command: "jpit grep '^Server2$' Assets -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Assets Server2 -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Server2",

@@ -30,7 +30,7 @@
 					ExpectCode: 0
 				},
 				{
-					Command: "jpit grep '^Sipho$' Jazz -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Jazz Sipho -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Sipho",
@@ -69,9 +69,8 @@
 					ExpectCode: 0
 				},
 				{
-					Command: "jpit grep '^Sipho$' Jazz -e -p Id -r {PitRoot} --jq '.[0]'",
-					ExpectCode: 0,
-					ExpectStdoutContains: "null"
+					Command: "jpit get Jazz Sipho -r {PitRoot}",
+					ExpectCode: 1
 				},
 				{
 					Command: "jpit -r {RootName} history Jazz Sipho",

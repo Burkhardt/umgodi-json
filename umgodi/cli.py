@@ -14,7 +14,6 @@ import os
 import platform
 from inqaba import InqEntry, InqPath, InqRelPath
 import re
-import subprocess
 import sys
 from typing import Any
 
@@ -27,6 +26,7 @@ from .exceptions import (
 	ProtectedAttributeError,
 )
 from .fs import is_explicit_path, resolve_command_pit_root, resolve_pit_target
+from .query import predicate, projection
 from .icons import Icons
 from . import cli_style as help_style
 from .store import (
@@ -38,18 +38,6 @@ from .store import (
 	parse_and_validate_seed_payload,
 )
 from . import __version__
-
-
-def run_jq_filter(json_text: str, jq_filter: str) -> int:
-	"""Pass JSON to jq and propagate its exit status."""
-	try:
-		result = subprocess.run(["jq", jq_filter], input=json_text, text=True, capture_output=True)
-	except FileNotFoundError:
-		sys.stderr.write("error: jq executable not found on PATH.\n")
-		return 1
-	sys.stdout.write(result.stdout)
-	sys.stderr.write(result.stderr)
-	return result.returncode
 
 
 def discover_pits(
@@ -170,18 +158,15 @@ def cmd_grep(args: argparse.Namespace) -> int:
 						continue
 					record = item_dict | {"_pit": pit_name}
 					matched_entities.append(record)
-					if not (args.json or args.jq):
+					if not args.json:
 						print(f"[{pit_name} : {key}] {record.get('Name') or key}")
 		except Exception as ex:
 			sys.stderr.write(f"[jpit] Error reading pit {pit_name}: {ex}\n")
 			return 1
 
-	if args.json or args.jq:
+	if args.json:
 		raw_json = json.dumps(matched_entities, indent=2, ensure_ascii=False)
-		if args.jq:
-			return run_jq_filter(raw_json, args.jq)
-		else:
-			sys.stdout.write(raw_json + "\n")
+		sys.stdout.write(raw_json + "\n")
 
 	return 0
 
@@ -195,6 +180,48 @@ def _get_nested(data: dict[str, Any], path: str) -> Any:
 		else:
 			return None
 	return curr
+
+
+def cmd_get(args: argparse.Namespace) -> int:
+	if bool(args.pit) == args.wwwa or (args.wwwa and args.id is not None):
+		raise JsonPitError("get requires <PitName> [<ItemId>] or --wwwa.")
+	if args.id is not None and args.where is not None:
+		raise JsonPitError("get accepts either an ItemId or --where.")
+	at = None
+	if args.at is not None:
+		if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|[+-][0-9]{2}:[0-9]{2})", args.at):
+			raise JsonPitError("--at requires an offset-explicit ISO-8601 timestamp.")
+		try:
+			at = parse_iso_timestamp(args.at)
+		except ValueError as exc:
+			raise JsonPitError(str(exc)) from exc
+	matches = predicate(args.where)
+	select = projection(args.select)
+
+	def read_pit(name):
+		directory, stem = resolve_pit_target(name, root=args.root, cloud=args.cloud)
+		if not (directory / f"{stem}.pit").is_file():
+			if args.wwwa:
+				return []
+			raise JsonPitError(f"Pit '{name}' does not exist.")
+		with Pit(directory, stem, read_only=True, unflagged=True) as pit:
+			if args.id is not None:
+				item = pit.get(args.id, at=at, with_deleted=args.with_deleted)
+				if item is None:
+					raise JsonPitError(f"No item '{args.id}' in '{name}' at the requested time.")
+				return select(item.to_dict())
+			rows = []
+			for key in sorted(pit.historic_items):
+				item = pit.get(key, at=at, with_deleted=args.with_deleted)
+				if item is not None:
+					record = item.to_dict()
+					if matches(record):
+						rows.append(select(record))
+			return rows
+
+	result = {name: read_pit(name) for name in ("Person", "Object", "Place", "Activity")} if args.wwwa else read_pit(args.pit)
+	print(json.dumps(result, ensure_ascii=False, indent=2))
+	return 0
 
 
 def cmd_history(args: argparse.Namespace) -> int:
@@ -217,10 +244,7 @@ def cmd_history(args: argparse.Namespace) -> int:
 
 		fragments = [frag.to_dict() for frag in pit_items.history]
 		output = json.dumps(fragments, indent=2, ensure_ascii=False)
-		if args.jq:
-			return run_jq_filter(output, args.jq)
-		else:
-			sys.stdout.write(output + "\n")
+		sys.stdout.write(output + "\n")
 	return 0
 
 
@@ -945,8 +969,9 @@ def print_top_help(
 		print_banner(use_color=use_color)
 	prog = get_cli_prog_name()
 	commands_spec = [
-		("grep", "<pattern> [<target>] [-i] [-e] [-p <prop>] [--at <ts>] [--json] [--jq <expr>]"),
-		("history", "<PitName> <ItemId> [--jq <expr>]"),
+		("get", "(<PitName> [<ItemId>]|--wwwa) [--where <predicate>] [--select <paths>] [--at <ts>] [--with-deleted]"),
+		("grep", "<pattern> [<target>] [-i] [-e] [-p <prop>] [--at <ts>] [--json]"),
+		("history", "<PitName> <ItemId>"),
 		("list", "-r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]"),
 		("seed", "(<PitName>|--wwwa) --source <file|-> [-x|--id-exists|--patch] (alias: add)"),
 		("delete-item", "<PitName> <ItemId> (alias: del)"),
@@ -956,7 +981,7 @@ def print_top_help(
 		("audit", "(<PitName>|--wwwa) [--machine <all|local|name>] [--level <severity>] [--json]"),
 	]
 	items = [help_style.Row("Commands:", Icons.INFO,
-		"list, seed, export, grep, history, audit, delete-property, delete-item, maintain")]
+		"list, get, seed, export, grep, history, audit, delete-property, delete-item, maintain")]
 	items.extend(help_style.Row(f"  {prog} {cmd} {spec}", "", "") for cmd, spec in commands_spec)
 	items.extend([
 		help_style.Row("  seed/add preserves omitted properties. Use del-prop to remove a property.", "", ""),
@@ -1037,6 +1062,14 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 	canonical_cmd = alias_map.get(cmd, cmd)
 
 	help_data: dict[str, dict[str, Any]] = {
+		"get": {
+			"usage": "(<PitName> [<ItemId>]|--wwwa) [options]",
+			"desc": "Read an item or query the projected collection as JSON.",
+			"args": [("PitName", "Pit to read"), ("ItemId", "Exact item ID; omit for a collection")],
+			"opts": [("--wwwa", "Group results by WWWA pit"), ("--where <predicate>", "Filter items, e.g. Address.Zip == '8001'"),
+				("--select <paths>", "Select a value or comma-separated fields, e.g. Id,Address.Zip"),
+				("--at <timestamp>", "Read at an offset-explicit ISO-8601 timestamp"), ("--with-deleted", "Include tombstoned items")],
+		},
 		"grep": {
 			"usage": "<pattern> [<target>] [options]",
 			"desc": "Ripgrep-style living state semantic search across pits.",
@@ -1050,7 +1083,6 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 				("-p, --property <path>", "Scope search to a specific property path"),
 				("--at <timestamp>", "Project state as of ISO-8601 timestamp"),
 				("--json", "Output JSON stream for piping to jq"),
-				("--jq <expr>", "Convenience pipe through jq filter"),
 				("--with-deleted", "Include tombstoned entities"),
 			],
 		},
@@ -1062,7 +1094,6 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 				("ItemId", "Entity ID"),
 			],
 			"opts": [
-				("--jq <expr>", "Convenience pipe through jq filter"),
 			],
 		},
 		"list": {
@@ -1080,6 +1111,7 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 			],
 			"opts": [
 				("-s, --source <file>", "Source file for import (JSON or JSON5)"),
+				("--wwwa", "Seed the four WWWA pits from a source directory"),
 				("-x, --id-exists", "seed only: require every ID to exist in living state"),
 				("--patch", "Alias for --id-exists"),
 			],
@@ -1299,6 +1331,15 @@ def build_parser(prog: str | None = None) -> JsonPitArgumentParser:
 	subparsers = parser.add_subparsers(dest="command", required=True, parser_class=JsonPitArgumentParser)
 
 	# grep (Pit-Grep)
+	p_get = subparsers.add_parser("get", parents=[common_parser], help="Read one item or query a collection")
+	p_get.add_argument("pit", nargs="?")
+	p_get.add_argument("id", nargs="?")
+	p_get.add_argument("--where")
+	p_get.add_argument("--select")
+	p_get.add_argument("--at")
+	p_get.add_argument("--wwwa", action="store_true")
+	p_get.add_argument("--with-deleted", action="store_true")
+
 	p_grep = subparsers.add_parser("grep", parents=[common_parser], help="Ripgrep-style living state search across pits")
 	p_grep.add_argument("pattern", help="Text or regex to match")
 	p_grep.add_argument("target", nargs="?", default=".", help="Pit name, file path, or tenant root (default: current directory)")
@@ -1307,14 +1348,12 @@ def build_parser(prog: str | None = None) -> JsonPitArgumentParser:
 	p_grep.add_argument("-p", "--property", help="Scope search to a specific property path")
 	p_grep.add_argument("--at", help="Project state as of timestamp")
 	p_grep.add_argument("--json", action="store_true", help="Output JSON stream for piping to jq")
-	p_grep.add_argument("--jq", help="Convenience pipe through jq filter")
 	p_grep.add_argument("--with-deleted", action="store_true", help="Include tombstoned entities")
 
 	# history
 	p_hist = subparsers.add_parser("history", parents=[common_parser], help="Dump immutable fragment history for an entity")
 	p_hist.add_argument("pit", help="Pit name")
 	p_hist.add_argument("id", help="Entity ID")
-	p_hist.add_argument("--jq", help="Convenience pipe through jq filter")
 
 	# list
 	p_list = subparsers.add_parser("list", aliases=["ls"], parents=[common_parser], help="List active entities or discover tenant pits")
@@ -1411,7 +1450,7 @@ def main(argv: list[str] | None = None) -> int:
 	cloud, root = extract_cloud_and_root(argv)
 	wwwa = "--wwwa" in argv
 
-	known_subcommands = {"list", "ls", "seed", "add", "export", "grep", "history", "audit", "maintain", "delete-item", "delete-property", "del", "del-prop"}
+	known_subcommands = {"get", "list", "ls", "seed", "add", "export", "grep", "history", "audit", "maintain", "delete-item", "delete-property", "del", "del-prop"}
 
 	# Quick check for top-level help or no arguments
 	if len(argv) == 0 or (len(argv) == 1 and argv[0] in ("-h", "--help")):
@@ -1450,6 +1489,7 @@ def main(argv: list[str] | None = None) -> int:
 		args.root = None
 
 	dispatch = {
+		"get": cmd_get,
 		"grep": cmd_grep,
 		"history": cmd_history,
 		"list": cmd_list_discovery,

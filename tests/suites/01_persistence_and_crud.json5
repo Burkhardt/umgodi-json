@@ -73,7 +73,7 @@
 					ExpectCode: 0
 				},
 				{
-					Command: "jpit grep '^MSFT$' Portfolio -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Portfolio MSFT -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "MSFT",
@@ -94,9 +94,8 @@
 					ExpectCode: 0
 				},
 				{
-					Command: "jpit grep '^AAPL$' Portfolio -e -p Id -r {PitRoot} --jq '.[0]'",
-					ExpectCode: 0,
-					ExpectStdoutContains: "null"
+					Command: "jpit get Portfolio AAPL -r {PitRoot}",
+					ExpectCode: 1
 				},
 				{
 					Command: "jpit -r {RootName} history Portfolio AAPL",
@@ -104,7 +103,7 @@
 					ExpectStdoutContains: '"Deleted": true'
 				},
 				{
-					Command: "jpit grep '^APPLE$' Portfolio -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Portfolio APPLE -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "APPLE",
@@ -133,9 +132,8 @@
 					ExpectStdoutContains: "Tombstoned entity 'MSFT' in Pit 'Portfolio'"
 				},
 				{
-					Command: "jpit grep '^MSFT$' Portfolio -e -p Id -r {PitRoot} --jq '.[0]'",
-					ExpectCode: 0,
-					ExpectStdoutContains: "null"
+					Command: "jpit get Portfolio MSFT -r {PitRoot}",
+					ExpectCode: 1
 				},
 				{
 					Command: "jpit -r {RootName} history Portfolio MSFT",

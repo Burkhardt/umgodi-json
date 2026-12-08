@@ -78,7 +78,7 @@
 					ExpectCode: 0
 				},
 				{
-					Command: "jpit grep '^Entry2$' Ledger -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Ledger Entry2 -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Entry2",
@@ -97,7 +97,7 @@
 					ExpectCode: 0
 				},
 				{
-					Command: "jpit grep '^Entry3$' Ledger -e -p Id -r {PitRoot} --jq '.[0]'",
+					Command: "jpit get Ledger Entry3 -r {PitRoot}",
 					ExpectCode: 0,
 					ExpectJson: {
 						Id: "Entry3",

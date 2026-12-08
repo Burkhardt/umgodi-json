@@ -35,7 +35,7 @@ def _capture_output(capsys: Any = None) -> Any:
 			yield _CaptureResult(f_out.getvalue(), f_err.getvalue())
 
 
-@pytest.mark.parametrize("verb", ["put", "set", "get", "rename", "status", "delete"])
+@pytest.mark.parametrize("verb", ["put", "set", "rename", "status", "delete"])
 def test_removed_verbs_are_rejected(verb):
 	with pytest.raises(SystemExit) as error:
 		main([verb, "Person"])

@@ -200,14 +200,15 @@ jpit seed person --source people.json5 -r ./tenant
 ```
 
 ### Step 2: Read Entities
-Read the fragment history for one entity:
+Read the current state of one entity:
 ```bash
-jpit history person Max -r ./tenant
+jpit get person Max -r ./tenant
 ```
 
 Get only a specific property:
 ```bash
-jpit export person --json -r ./tenant | jq '.[] | select(.Id == "Max") | .Email'
+jpit get person Max -r ./tenant --select Email
+jpit get person -r ./tenant --where "Address.Zip == '8001'" --select Id,Email,Address.Zip
 ```
 
 List all active entities in the pit:
@@ -247,7 +248,7 @@ jpit grep --property Role "Architect" person --json
 ### Step 5: Exporting & Piping with `jq`
 Pipe living state directly into `jq`:
 ```bash
-jpit export person --jq '.[].Id'
+jpit get person -r ./tenant --select Id
 ```
 
 ---
