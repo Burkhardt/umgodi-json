@@ -76,26 +76,11 @@ not against the projected state. A sparse patch matching projected values may
 therefore still append a fragment; distributed ordering and tombstones are preserved.
 
 
-## Latest Version 4.7.5
+## Latest Version 4.7.6
 
-The active Python distributed-persistence implementation is now distributed as
-`umgodi-json`. It uses Inqaba for paths, files, and shared configuration; its
-JsonPit-compatible heritage is described above rather than hidden behind the
-old project name.
+umgodi-json 4.7.6 is the active Python distributed-persistence distribution, aligned with the coordinated RAIkeep 4.7.6 release. Install via `pipx install "umgodi-json==4.7.6"`; expected command versions are `jpit v4.7.6` and `umgodi v4.7.6`.
 
-Without `-c`, `jpit export Object -r AfricaStage --out-dir ./exports` resolves
-the bare tenant name beneath the configured default cloud, matching `history`.
-Use `-c <provider>` to select a cloud explicitly, or `-r ./AfricaStage` / an
-absolute path for local storage. A same-named local directory does not override
-a bare tenant name. This also applies to report-only WWWA maintenance, audit,
-and grep's default target with `-r`.
-
-Export exits `1` with the missing canonical `.pit` path on stderr when a source
-snapshot is absent. It emits no JSON or success receipt and leaves existing
-export files intact. `--wwwa` requires all four snapshots; a valid existing
-empty snapshot still exports `[]` successfully.
-
-Latest release notes: [coordinated RAIkeep release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/umgodi-json_RELEASE_NOTES_4.x.md#475).
+Latest release notes: [coordinated RAIkeep release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/umgodi-json_RELEASE_NOTES_4.x.md#476).
 
 ## Previous Versions
 
@@ -135,7 +120,7 @@ Python 3.12 or newer is required.
 Install one environment for both commands:
 
 ```bash
-pipx install "umgodi-json==4.7.5"
+pipx install "umgodi-json==4.7.6"
 jpit --version
 umgodi --version
 ```
@@ -146,7 +131,7 @@ To upgrade:
 pipx upgrade umgodi-json
 ```
 
-The expected outputs are `jpit v4.7.5` and `umgodi v4.7.5`. Both commands come from the same distribution.
+The expected outputs are `jpit v4.7.6` and `umgodi v4.7.6`. Both commands come from the same distribution.
 
 On Ubuntu/Debian, install pipx with `sudo apt install pipx` if needed. On macOS,
 use `brew install pipx`. Run `pipx ensurepath` and start a new shell if the commands
@@ -158,7 +143,7 @@ are not on PATH. System Python may reject direct pip installation with
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install "umgodi-json==4.7.5"
+python -m pip install "umgodi-json==4.7.6"
 ```
 
 Use `import umgodi` in Python. Existing `jsonpit` environments can continue using the frozen 4.6.3 release.

@@ -68,7 +68,6 @@ def main():
 import pathlib, subprocess, tempfile, sys
 import inqaba, umgodi
 from inqaba import InqConfig, InqPath, InqRelPath, InqFile
-from umgodi.config import loads_json5
 assert pathlib.Path(inqaba.__file__).is_relative_to(sys.prefix)
 assert pathlib.Path(umgodi.__file__).is_relative_to(sys.prefix)
 assert m.version('inqaba') == inqaba.__version__
@@ -81,32 +80,32 @@ config = pathlib.Path.home() / '.config' / 'RAIkeep.json5'
 active = InqConfig.find_config_file()
 if not config.is_file() or active is None or pathlib.Path(active).resolve() != config.resolve():
     print('SKIPPED persistence smoke: real RAIkeep configuration is unavailable')
-elif loads_json5(config.read_text(encoding='utf-8')).get('TestCloud') != 'Dropbox':
-    print('SKIPPED persistence smoke: TestCloud is not Dropbox')
+elif (provider := InqConfig.load().test_data_cloud) is None:
+    print('SKIPPED persistence smoke: TestDataCloud is unset')
 else:
     try:
-        result = subprocess.run(['amafu', 'list', 'cloud', 'Dropbox'], capture_output=True, text=True, check=True)
+        result = subprocess.run(['amafu', 'list', 'cloud', provider], capture_output=True, text=True, check=True)
     except (OSError, subprocess.CalledProcessError) as error:
-        print(f'SKIPPED persistence smoke: Dropbox is unavailable: {error}')
+        print(f'SKIPPED persistence smoke: TestDataCloud is unavailable: {error}')
     else:
         lines = result.stdout.splitlines()
         if len(lines) != 1 or not pathlib.Path(lines[0]).is_absolute():
-            raise RuntimeError('amafu did not return one absolute Dropbox root')
+            raise RuntimeError('amafu did not return one absolute TestDataCloud root')
         root = pathlib.Path(lines[0]).resolve()
-        configured = InqConfig.load().get_cloud_root('Dropbox')
+        configured = InqConfig.load().get_cloud_root(provider)
         if configured is None or pathlib.Path(str(configured)).resolve() != root:
-            raise RuntimeError('amafu Dropbox root differs from the real configuration')
+            raise RuntimeError('amafu TestDataCloud root differs from the real configuration')
         if not root.is_dir():
-            print('SKIPPED persistence smoke: Dropbox is unavailable')
+            print('SKIPPED persistence smoke: TestDataCloud is unavailable')
         else:
             parent = root / 'RAIkeepTests' / 'umgodi-json'
             if not parent.resolve().is_relative_to(root):
-                raise RuntimeError('Test directory resolves outside Dropbox')
+                raise RuntimeError('Test directory resolves outside TestDataCloud')
             parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=parent, prefix='preflight-') as tmp:
                 with umgodi.Pit(InqPath(tmp), 'Smoke', read_only=False, unflagged=True) as pit:
                     assert isinstance(pit.pit_dir, InqPath)
-            print('Installed-wheel persistence smoke passed on Dropbox')
+            print('Installed-wheel persistence smoke passed on TestDataCloud')
 print('Installed-wheel imports and metadata checks passed')
 """])
 		with (ROOT / "pyproject.toml").open("rb") as stream:

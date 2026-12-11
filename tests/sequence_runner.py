@@ -31,9 +31,9 @@ def configured_provider():
 	active = InqConfig.find_config_file()
 	if not config_path.is_file() or active is None or Path(active).resolve() != config_path.resolve():
 		raise RuntimeError("Sequence suites require the active ~/.config/RAIkeep.json5 and TestCloud")
-	provider = loads_json5(config_path.read_text(encoding="utf-8")).get("TestCloud")
-	if provider != "Dropbox":
-		raise RuntimeError("Sequence suites require Dropbox as the configured TestCloud")
+	provider = InqConfig.load().test_data_cloud
+	if not provider:
+		raise RuntimeError("Sequence suites require a configured TestDataCloud")
 	return provider
 
 
@@ -43,16 +43,16 @@ def allocate_suite_root(data):
 		raise ValueError("Local sequence suites require Cloud=test")
 	if data.get("Root") not in (None, "TEMP"):
 		raise ValueError("Local sequence roots must be allocated per run")
-	configured_provider()
+	provider = configured_provider()
 	config = InqConfig.load()
-	result = subprocess.run(["amafu", "list", "cloud", "Dropbox"], capture_output=True, text=True, check=True)
+	result = subprocess.run(["amafu", "list", "cloud", provider], capture_output=True, text=True, check=True)
 	lines = result.stdout.splitlines()
 	if len(lines) != 1 or not Path(lines[0]).is_absolute():
-		raise RuntimeError("amafu did not return one absolute Dropbox root")
+		raise RuntimeError("amafu did not return one absolute TestDataCloud root")
 	cloud = Path(lines[0]).resolve()
-	configured_cloud = config.get_cloud_root("Dropbox")
+	configured_cloud = config.get_cloud_root(provider)
 	if configured_cloud is None or not cloud.is_dir() or cloud != Path(str(configured_cloud)).resolve():
-		raise RuntimeError("Configured Dropbox TestCloud is unavailable or differs from amafu")
+		raise RuntimeError("Configured TestDataCloud is unavailable or differs from amafu")
 	return tempfile.TemporaryDirectory(prefix="RAIkeep.Test.", dir=cloud)
 
 
