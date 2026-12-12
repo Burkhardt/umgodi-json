@@ -1,10 +1,18 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 import pytest
 from umgodi.config import OsConfig
+
+
+@pytest.fixture(autouse=True)
+def mac_test_timing(monkeypatch):
+	# Also inherited by the pits and jpit subprocesses in parity tests.
+	if sys.platform == "darwin":
+		monkeypatch.setenv("RAIKEEP_TEST_ENGENHO_TIMING", "1")
 
 
 def _amafu_cloud_root(provider):

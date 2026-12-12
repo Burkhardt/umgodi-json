@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 from inqaba import InqEntry
 from typing import Any
 
 from .canonical import (
+	canonical_json,
 	canonical_with_hash,
 	datetime_to_utc_ticks,
 	format_iso_timestamp,
@@ -27,7 +29,7 @@ from .item import PitItem
 class ChangeFile:
 	"""
 	Collision-safe change-file identity and validated payload access.
-	Payload is [[fragment]] serialized as canonical UTF-8 JSON.
+	Single writes retain [[fragment]]. Multi-fragment saves use flat arrays.
 	"""
 
 	@staticmethod
@@ -35,6 +37,51 @@ class ChangeFile:
 		"""Produces the canonical JSON payload [[fragment]] and its lowercase SHA-256."""
 		payload = [[fragment.to_dict()]]
 		return canonical_with_hash(payload)
+
+	MAX_FRAGMENTS = 256
+	MAX_BYTES = 256 * 1024
+
+	@classmethod
+	def encode_batches(cls, dirty: list[PitItem]):
+		"""Split at fragment boundaries, including commas and brackets in the byte bound."""
+		if len(dirty) == 1:
+			yield dirty[0].modified, cls.canonical_payload_for(dirty[0])[0]
+			return
+		rows = []
+		size = 2
+		modified = None
+		for item in sorted(dirty, key=lambda f: (f.id, -datetime_to_utc_ticks(f.modified))):
+			row = canonical_json(item.to_dict())
+			length = len(row.encode("utf-8"))
+			if rows and (len(rows) == cls.MAX_FRAGMENTS or size + 1 + length > cls.MAX_BYTES):
+				yield modified, "[" + ",".join(rows) + "]"
+				rows.clear()
+				size = 2
+			if not rows or datetime_to_utc_ticks(item.modified) > datetime_to_utc_ticks(modified):
+				modified = item.modified
+			size += length + int(bool(rows))
+			rows.append(row)
+		if rows:
+			yield modified, "[" + ",".join(rows) + "]"
+
+	@classmethod
+	def publish_batches(cls, directory: InqEntry, identity: str, dirty: list[PitItem]):
+		"""Create exclusively, then check exact bytes and replayability before acknowledgement."""
+		directory.mkdir(parents=True, exist_ok=True)
+		for modified, text in cls.encode_batches(dirty):
+			sha = sha256_hex(text)
+			stem = cls.compose_name(modified, identity, sha[:4] if len(dirty) == 1 else sha)
+			path = directory / f"{stem}.json"
+			payload = text.encode("utf-8")
+			try:
+				with path.open("xb") as stream:
+					stream.write(payload)
+					stream.flush()
+					os.fsync(stream.fileno())
+			except FileExistsError:
+				pass  # Only identical, valid contents count as an idempotent retry.
+			if path.read_bytes() != payload or cls.read_validated(path) is None:
+				raise OSError(f"ChangeFile verification failed for {path}")
 
 	@staticmethod
 	def compose_name(
@@ -115,7 +162,7 @@ class ChangeFile:
 		return None
 
 	@classmethod
-	def read_validated(cls, file_path: InqEntry) -> list[list[dict[str, Any]]] | None:
+	def read_validated(cls, file_path: InqEntry) -> list[dict[str, Any] | list[dict[str, Any]]] | None:
 		"""
 		Reads and validates a change file.
 		For files with embedded checksum (4-char or 64-char), verifies content matches prefix.
@@ -127,18 +174,27 @@ class ChangeFile:
 			return None
 
 		parsed_meta = cls.try_parse_name(file_path.stem)
-		if parsed_meta:
-			_, _, expected_sha = parsed_meta
-			if expected_sha is not None:
-				actual_sha = sha256_hex(content)
-				if not actual_sha.startswith(expected_sha.lower()):
-					return None
+		if not parsed_meta:
+			return None
+		_, _, expected_sha = parsed_meta
+		if expected_sha is not None and not sha256_hex(content).startswith(expected_sha):
+			return None
 
 		try:
 			data = json.loads(content)
-			if isinstance(data, list):
-				return data
-			return None
+			if not isinstance(data, list) or not data:
+				return None
+			for group in data:
+				if not group:
+					return None
+				for row in group if isinstance(group, list) else [group]:
+					if not isinstance(row, dict) or not isinstance(row.get("Id"), str) or not row["Id"].strip():
+						return None
+					if "Deleted" in row and not isinstance(row["Deleted"], bool):
+						return None
+					if "Modified" in row:
+						parse_iso_timestamp(row["Modified"])
+			return data
 		except Exception:
 			return None
 

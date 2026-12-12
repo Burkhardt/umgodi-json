@@ -25,15 +25,14 @@ def pit(pit_test_root):
 ])
 def test_returned_window(pit, age, machine):
 	_, pit_sync, flag_sync, buffer = pit._load_timing()
-	seconds = max(
-		(flag_sync + buffer).total_seconds(),
-		(pit_sync + buffer).total_seconds() - max(age, 0),
-	)
 	now = utcnow()
-	pit.master_flag.write_ticket(MasterTicket("Returned", "remote-1", now, now - datetime.timedelta(seconds=age), machine + "-fixture"))
+	written = now - datetime.timedelta(seconds=age)
+	pit.master_flag.write_ticket(MasterTicket("Returned", "remote-1", now, written, machine + "-fixture"))
 	acquired, ready = pit.try_acquire_master()
 	assert acquired
-	assert (ready - now).total_seconds() == pytest.approx(seconds, abs=.1)
+	# Measure the timing contract from the actual claim, excluding fixture I/O.
+	claimed = pit.master_flag.ticket().claimed
+	assert ready == max(claimed + flag_sync + buffer, min(written, claimed) + pit_sync + buffer)
 	assert pit.try_acquire_master() == (False, None)
 
 
@@ -68,7 +67,7 @@ def test_save_adopts_arriving_snapshot_and_returns(pit, monkeypatch):
 	assert pit.try_acquire_master() == (False, None)
 	pit.master_flag.path.unlink()
 	assert pit.try_acquire_master() == (False, None)
-	assert len(list(pit.pit_dir.glob("*.receipt"))) == 1
+	assert len(list(pit.pit_dir.glob("*.receipt"))) == 2
 
 
 def test_expired_legacy_lease_ignores_recent_foreign_activity(pit):
@@ -78,7 +77,7 @@ def test_expired_legacy_lease_ignores_recent_foreign_activity(pit):
 	(pit.pit_dir / "other-app-2.flag").write_text(f"other:app:2|{now.isoformat()}")
 	acquired, ready = pit.try_acquire_master()
 	assert acquired
-	assert (ready - now).total_seconds() == pytest.approx(max(pit_sync, flag_sync).total_seconds() + buffer.total_seconds(), abs=.1)
+	assert ready == pit.master_flag.ticket().claimed + max(pit_sync, flag_sync) + buffer
 
 
 def test_sleep_past_expiry_writes_only_deltas(pit, monkeypatch):

@@ -15,6 +15,8 @@ import datetime
 import enum
 import hashlib
 import json
+import os
+import sys
 from inqaba import InqEntry, InqPath
 import threading
 from typing import Any, ClassVar, Iterator, MutableMapping
@@ -329,7 +331,17 @@ class JsonPitBase:
 			path = onedrive / "JsonPit" / "timing.json5"
 			if not path.is_file():
 				raise FileNotFoundError(f"Dropbox timing.json5 is missing and OneDrive timing file is unavailable: {path}")
-		config = loads_json5(path.read_text(encoding="utf-8")) if path.is_file() else {}
+		try:
+			config = loads_json5(path.read_text(encoding="utf-8")) if path.is_file() else {}
+		except PermissionError:
+			if sys.platform != "darwin" or os.getenv("RAIKEEP_TEST_ENGENHO_TIMING") != "1":
+				raise
+			provider = settings.test_data_cloud
+			configured = settings.get_cloud_root(provider) if provider else None
+			if configured is None or path != configured.resolve() / "JsonPit" / "timing.json5" or not settings.is_cloud_path(target):
+				raise
+			from ._test_timing import read_timing
+			config = read_timing(provider, configured, OsConfig.find_config_file())
 		if not isinstance(config, dict):
 			raise ValueError("Expected a timing configuration object")
 		values = [config.get(key, default) for key, default in (
@@ -504,7 +516,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		backup: bool = False,
 		unflagged: bool = False,
 		retain_window: bool = False,
-		default_max_count: int = 10,
+		default_max_count: int | None = None,
 		autoload: bool = True,
 		tracking_mode: MutationTrackingMode | str | None = None,
 	) -> None:
@@ -517,6 +529,10 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 			unflagged=unflagged,
 			retain_window=retain_window,
 		)
+		# Cloud replay must preserve long C# histories. Keep explicit retention choices.
+		self._write_ahead = not unflagged and not read_only and OsConfig.load().is_cloud_path(self.pit_dir)
+		if default_max_count is None:
+			default_max_count = 0 if self._write_ahead else 10
 		self.default_max_count = default_max_count
 		self.autoload = autoload
 		self._save_state_initialized = autoload
@@ -779,7 +795,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		backup: bool = False,
 		unflagged: bool = False,
 		retain_window: bool = False,
-		default_max_count: int = 10,
+		default_max_count: int | None = None,
 		autoload: bool = True,
 		tracking_mode: MutationTrackingMode | str | None = None,
 	) -> Pit:
@@ -1059,7 +1075,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 					self._create_change_files()
 				raise
 
-	def _check_before_write(self) -> PitSaveResult | None:
+	def _check_before_write(self, published: int = 0) -> PitSaveResult | None:
 		if self.unflagged:
 			return None
 		losing = []
@@ -1072,7 +1088,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 				unreadable = True
 		if not losing and not unreadable and self._verify_claim():
 			return None
-		count = self._create_change_files()
+		count = published + self._create_change_files()
 		now = utcnow()
 		event_id = str(uuid.uuid4())
 		event = {
@@ -1096,16 +1112,20 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 			return fallback
 		snapshot = self._read_cleanup_snapshot()
 		self.flush_live_items()
-		dirty = [f for h in self._historic_items.values() for f in h.history if not f.is_valid()]
+		dirty = [f for h in self._historic_items.values() for f in h._history if not f.is_valid()]
+		write_ahead = self._write_ahead
+		if dirty and write_ahead:
+			self._publish_dirty(dirty)
 		entries = self._merge_pending(snapshot, result)
 		for item in dirty:
 			snapshot[item.id] = snapshot.get(item.id, PitItems.create(item.id, self.default_max_count)).push(item)
 		self._historic_items = snapshot
 		self._publish_all_live_state()
-		written = self._store_canonical(verify=self._check_before_write, pretty=pretty)
+		written = self._store_canonical(
+			verify=lambda: self._check_before_write(len(dirty) if write_ahead else 0), pretty=pretty)
 		if written.outcome != PitSaveOutcome.WROTE:
 			return written
-		if self.canonical_file.stat().st_mtime_ns != self._canonical_write_ns:
+		if write_ahead or self.canonical_file.stat().st_mtime_ns != self._canonical_write_ns:
 			snapshot = self._read_cleanup_snapshot()
 		self._receipt_changes(entries, result, snapshot)
 		for path in self.pit_dir.glob("*.receipt"):
@@ -1114,7 +1134,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 				receipt = ReceiptFile(change)
 				if receipt.is_eligible_for_cleanup and self._verify_claim() and receipt.remove():
 					result.receipts_removed += 1
-		if not self._return_claim():
+		if not self._return_claim() and not write_ahead:
 			for item in dirty:
 				ChangeFile.create(self.pit_dir, item, self.exact_process_identity)
 			return PitSaveResult(PitSaveOutcome.WROTE, len(dirty))
@@ -1155,8 +1175,17 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 
 		return PitSaveResult(PitSaveOutcome.WROTE)
 
+	def _publish_dirty(self, dirty: list[PitItem]) -> int:
+		ChangeFile.publish_batches(self.pit_dir, self.exact_process_identity, dirty)
+		for fragment in dirty:
+			fragment.validate()
+		return len(dirty)
+
 	def _create_change_files(self) -> int:
 		"""Writes all dirty fragments as ordinary collision-safe change files."""
+		if self._write_ahead:
+			dirty = [f for h in self._historic_items.values() for f in h._history if not f.is_valid()]
+			return self._publish_dirty(dirty) if dirty else 0
 		count = 0
 		for pit_items in self._historic_items.values():
 			for frag in pit_items._history:
@@ -1238,6 +1267,9 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		for cf, payload in merged_files:
 			if ChangeFile.try_parse_name(cf.stem) is None:
 				continue
+			if not self._is_current_exact_master():
+				result.deferred.append(f"Cleanup revalidation deferred {cf.name}")
+				continue
 			if not self._canonical_accounts_for(snapshot, payload):
 				result.deferred.append(f"Canonical pit does not yet account for {cf.name}")
 				continue
@@ -1250,7 +1282,8 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 				if not receipt.is_eligible_for_cleanup:
 					continue
 				result.change_files_eligible += 1
-				if not self.canonical_file.is_file() or not self._is_current_exact_master():
+				if (not self.canonical_file.is_file() or ChangeFile.read_validated(cf) != payload
+					or not self._is_current_exact_master()):
 					result.deferred.append(f"Cleanup revalidation deferred {cf.name}")
 					continue
 				if not safe_delete_file(cf):

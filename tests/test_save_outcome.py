@@ -1,5 +1,6 @@
 from inqaba import InqPath
 import asyncio
+import json
 
 import pytest
 
@@ -32,7 +33,9 @@ def test_foreign_lease_reports_only_published_fragments(pit_test_root):
 		for item_id in ("X1", "X2"):
 			pit.add({"Id": item_id})
 		assert asyncio.run(pit.save_async()) == PitSaveResult(PitSaveOutcome.PUBLISHED_AS_CHANGES, 2)
-		assert len(list(directory.glob("*.json"))) == 2
+		change, = directory.glob("*.json")
+		assert [row["Id"] for row in json.loads(change.read_text())] == ["X1", "X2"]
+		assert not list(directory.glob("*.receipt"))
 		assert not pit.invalid()
 		assert canonical.read_text() == "[]"
 		assert canonical.stat().st_mtime_ns == stamp
