@@ -15,6 +15,7 @@ from .canonical import (
 	datetime_to_utc_ticks,
 )
 from .item import PitItem
+from . import revisions
 
 
 def fragment_sort_key(item: PitItem) -> tuple[int, int, str]:
@@ -82,6 +83,7 @@ class PitItems(Sequence[PitItem]):
 		if max_count > 0 and len(raw_items) > max_count:
 			raw_items = raw_items[:max_count]
 		self._history: tuple[PitItem, ...] = tuple(raw_items)
+		self._has_decisions = any(map(revisions.is_decision, raw_items))
 
 	@property
 	def key(self) -> str:
@@ -126,6 +128,8 @@ class PitItems(Sequence[PitItem]):
 
 	def latest_fragment(self) -> PitItem | None:
 		"""Returns the most recent fragment, or None if history is empty."""
+		if self._has_decisions:
+			return next(iter(revisions.effective(self._history)), None)
 		return self._history[0] if self._history else None
 
 	def project_state(
@@ -139,6 +143,9 @@ class PitItems(Sequence[PitItem]):
 		Omitted null properties (tombstones) are pruned; deleted entities return None
 		(unless with_deleted=True).
 		"""
+		if self._has_decisions:
+			rows = revisions.effective(self._history, at)
+			return PitItems(self._key, rows, 0).project_state(with_deleted=with_deleted)
 		if not self._history:
 			return None
 

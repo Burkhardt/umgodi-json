@@ -17,6 +17,7 @@ import re
 import sys
 from typing import Any
 
+from . import revisions
 from .audit import LogLevel, PitAudit, PitAuditEvent
 from .canonical import format_iso_timestamp, parse_iso_timestamp, utcnow
 from .config import InqConfig, missing_configuration_diagnostic
@@ -182,7 +183,19 @@ def _get_nested(data: dict[str, Any], path: str) -> Any:
 	return curr
 
 
+def cmd_decision(args):
+	directory, stem = resolve_pit_target(args.pit, root=args.root, cloud=args.cloud)
+	if not (directory / f"{stem}.pit").is_file():
+		raise JsonPitError("Pit does not exist.")
+	with Pit(directory, stem, read_only=False, default_max_count=0) as pit:
+		action = pit.revoke if args.command == "revoke" else pit.reinstate
+		print(json.dumps(action(args.id, args.revision_id, args.reason)))
+	return 0
+
+
 def cmd_get(args: argparse.Namespace) -> int:
+	if args.without and args.wwwa:
+		raise JsonPitError("--without requires one named pit.")
 	if bool(args.pit) == args.wwwa or (args.wwwa and args.id is not None):
 		raise JsonPitError("get requires <PitName> [<ItemId>] or --wwwa.")
 	if args.id is not None and args.where is not None:
@@ -204,15 +217,16 @@ def cmd_get(args: argparse.Namespace) -> int:
 			if args.wwwa:
 				return []
 			raise JsonPitError(f"Pit '{name}' does not exist.")
-		with Pit(directory, stem, read_only=True, unflagged=True) as pit:
+		with Pit(directory, stem, read_only=True, unflagged=True, default_max_count=0 if args.without else None) as pit:
+			preview = pit.preview(args.without, args.id, at, args.with_deleted) if args.without else None
 			if args.id is not None:
-				item = pit.get(args.id, at=at, with_deleted=args.with_deleted)
+				item = preview.get(args.id) if preview is not None else pit.get(args.id, at=at, with_deleted=args.with_deleted)
 				if item is None:
 					raise JsonPitError(f"No item '{args.id}' in '{name}' at the requested time.")
 				return select(item.to_dict())
 			rows = []
 			for key in sorted(pit.historic_items):
-				item = pit.get(key, at=at, with_deleted=args.with_deleted)
+				item = preview.get(key) if preview is not None else pit.get(key, at=at, with_deleted=args.with_deleted)
 				if item is not None:
 					record = item.to_dict()
 					if matches(record):
@@ -232,6 +246,7 @@ def cmd_history(args: argparse.Namespace) -> int:
 		root=args.root,
 		read_only=True,
 		unflagged=True,
+		default_max_count=0 if args.revisions else None,
 	) as pit:
 		if not pit.canonical_file.is_file():
 			sys.stderr.write(f"[jpit] Pit '{args.pit}' not found at {pit.pit_dir}.\n")
@@ -242,7 +257,7 @@ def cmd_history(args: argparse.Namespace) -> int:
 			sys.stderr.write(f"[jpit] No history for '{args.id}' in Pit '{pit.pit_name}'.\n")
 			return 1
 
-		fragments = [frag.to_dict() for frag in pit_items.history]
+		fragments = revisions.audit(pit_items.history) if args.revisions else [frag.to_dict() for frag in pit_items.history if not revisions.is_decision(frag)]
 		output = json.dumps(fragments, indent=2, ensure_ascii=False)
 		sys.stdout.write(output + "\n")
 	return 0
@@ -969,9 +984,11 @@ def print_top_help(
 		print_banner(use_color=use_color)
 	prog = get_cli_prog_name()
 	commands_spec = [
-		("get", "(<PitName> [<ItemId>]|--wwwa) [--where <predicate>] [--select <paths>] [--at <ts>] [--with-deleted]"),
+		("get", "(<PitName> [<ItemId>]|--wwwa) [--where <predicate>] [--select <paths>] [--at <ts>] [--with-deleted] [--without <RevisionId>] [--json]"),
 		("grep", "<pattern> [<target>] [-i] [-e] [-p <prop>] [--at <ts>] [--json]"),
-		("history", "<PitName> <ItemId>"),
+		("history", "<PitName> <ItemId> [--revisions] [--json]"),
+		("revoke", "<PitName> <ItemId> <RevisionId> --reason <text> [--json]"),
+		("reinstate", "<PitName> <ItemId> <RevisionId> --reason <text> [--json]"),
 		("list", "-r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]"),
 		("seed", "(<PitName>|--wwwa) --source <file|-> [-x|--id-exists|--patch] (alias: add)"),
 		("delete-item", "<PitName> <ItemId> (alias: del)"),
@@ -981,7 +998,7 @@ def print_top_help(
 		("audit", "(<PitName>|--wwwa) [--machine <all|local|name>] [--level <severity>] [--json]"),
 	]
 	items = [help_style.Row("Commands:", Icons.INFO,
-		"list, get, seed, export, grep, history, audit, delete-property, delete-item, maintain")]
+		"list, get, seed, export, grep, history, revoke, reinstate, audit, delete-property, delete-item, maintain")]
 	items.extend(help_style.Row(f"  {prog} {cmd} {spec}", "", "") for cmd, spec in commands_spec)
 	items.extend([
 		help_style.Row("  seed/add preserves omitted properties. Use del-prop to remove a property.", "", ""),
@@ -1068,7 +1085,8 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 			"args": [("PitName", "Pit to read"), ("ItemId", "Exact item ID; omit for a collection")],
 			"opts": [("--wwwa", "Group results by WWWA pit"), ("--where <predicate>", "Filter items, e.g. Address.Zip == '8001'"),
 				("--select <paths>", "Select a value or comma-separated fields, e.g. Id,Address.Zip"),
-				("--at <timestamp>", "Read at an offset-explicit ISO-8601 timestamp"), ("--with-deleted", "Include tombstoned items")],
+				("--at <timestamp>", "Read at an offset-explicit ISO-8601 timestamp"), ("--with-deleted", "Include tombstoned items"),
+				("--without <RevisionId>", "Exclude one business revision, repeatable"), ("--json", "Write JSON to stdout")],
 		},
 		"grep": {
 			"usage": "<pattern> [<target>] [options]",
@@ -1093,9 +1111,14 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 				("PitName", "Pit name or file path"),
 				("ItemId", "Entity ID"),
 			],
-			"opts": [
-			],
+			"opts": [("--revisions", "Include revision IDs, status and decisions"), ("--json", "Write JSON to stdout")],
 		},
+		**{name: {
+			"usage": "<PitName> <ItemId> <RevisionId> --reason <text> [options]",
+			"desc": "Record a whole-revision decision.",
+			"args": [("PitName", "Pit name"), ("ItemId", "Entity ID"), ("RevisionId", "Full ID from history --revisions")],
+			"opts": [("--reason <text>", "Required explanation"), ("--json", "Write JSON to stdout")],
+		} for name in ("revoke", "reinstate")},
 		"list": {
 			"usage": "-r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]",
 			"desc": "Discover pits beneath the selected tenant or directory.",
@@ -1336,6 +1359,8 @@ def build_parser(prog: str | None = None) -> JsonPitArgumentParser:
 	p_get.add_argument("id", nargs="?")
 	p_get.add_argument("--where")
 	p_get.add_argument("--select")
+	p_get.add_argument("--without", action="append")
+	p_get.add_argument("--json", action="store_true")
 	p_get.add_argument("--at")
 	p_get.add_argument("--wwwa", action="store_true")
 	p_get.add_argument("--with-deleted", action="store_true")
@@ -1352,6 +1377,15 @@ def build_parser(prog: str | None = None) -> JsonPitArgumentParser:
 
 	# history
 	p_hist = subparsers.add_parser("history", parents=[common_parser], help="Dump immutable fragment history for an entity")
+	p_hist.add_argument("--revisions", action="store_true")
+	p_hist.add_argument("--json", action="store_true")
+	for name in ("revoke", "reinstate"):
+		parser_action = subparsers.add_parser(name, parents=[common_parser])
+		parser_action.add_argument("pit")
+		parser_action.add_argument("id")
+		parser_action.add_argument("revision_id")
+		parser_action.add_argument("--reason", required=True)
+		parser_action.add_argument("--json", action="store_true")
 	p_hist.add_argument("pit", help="Pit name")
 	p_hist.add_argument("id", help="Entity ID")
 
@@ -1450,7 +1484,7 @@ def main(argv: list[str] | None = None) -> int:
 	cloud, root = extract_cloud_and_root(argv)
 	wwwa = "--wwwa" in argv
 
-	known_subcommands = {"get", "list", "ls", "seed", "add", "export", "grep", "history", "audit", "maintain", "delete-item", "delete-property", "del", "del-prop"}
+	known_subcommands = {"revoke", "reinstate", "get", "list", "ls", "seed", "add", "export", "grep", "history", "audit", "maintain", "delete-item", "delete-property", "del", "del-prop"}
 
 	# Quick check for top-level help or no arguments
 	if len(argv) == 0 or (len(argv) == 1 and argv[0] in ("-h", "--help")):
@@ -1489,7 +1523,7 @@ def main(argv: list[str] | None = None) -> int:
 		args.root = None
 
 	dispatch = {
-		"get": cmd_get,
+		"get": cmd_get, "revoke": cmd_decision, "reinstate": cmd_decision,
 		"grep": cmd_grep,
 		"history": cmd_history,
 		"list": cmd_list_discovery,
@@ -1509,7 +1543,7 @@ def main(argv: list[str] | None = None) -> int:
 		return 1
 
 	try:
-		mutating_commands = {"seed", "add", "delete-item", "delete-property"}
+		mutating_commands = {"revoke", "reinstate", "seed", "add", "delete-item", "delete-property"}
 		if args.command in mutating_commands or (args.command == "maintain" and args.apply):
 			_require_explicit_mutation_location(args)
 		if getattr(args, "debug", False):
@@ -1518,7 +1552,7 @@ def main(argv: list[str] | None = None) -> int:
 	except OSError as ex:
 		sys.stderr.write(f"error: {ex}\n")
 		return 1
-	except JsonPitError as ex:
+	except (JsonPitError, ValueError) as ex:
 		err_icon = color(Icons.ERROR, C_BOLD + C_RED, use_color)
 		err_label = color("Pit error:", C_BOLD + C_RED, use_color)
 		sys.stderr.write(f"{err_icon} {err_label} {ex}\n")

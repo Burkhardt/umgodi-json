@@ -270,6 +270,7 @@ class PitItem(MutableMapping[str, Any]):
 	) -> None:
 		self._data: dict[str, Any] = {}
 		self._dirty: bool = False
+		self._missing_revision_time = False
 		self._refreshing: bool = False
 		self._bound_id: str | None = None
 		self._client_supplied_lifecycle_attribute: str | None = None
@@ -278,6 +279,7 @@ class PitItem(MutableMapping[str, Any]):
 		if isinstance(initial, PitItem):
 			self._data = _wrap_observable(copy.deepcopy(initial._data), self._on_mutation)
 			self._dirty = initial._dirty
+			self._missing_revision_time = initial._missing_revision_time
 			self._bound_id = initial._bound_id or initial.id
 			# A copy is detached, not another tracked live handle. Its lifecycle
 			# metadata is historical input and must not bypass client-write checks.

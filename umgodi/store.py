@@ -59,6 +59,7 @@ from .fs import (
 	safe_write_in_place,
 )
 from .history import PitItems
+from . import revisions
 from .item import PitItem, TimestampedValue
 
 
@@ -531,8 +532,10 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		)
 		# Cloud replay must preserve long C# histories. Keep explicit retention choices.
 		self._write_ahead = not unflagged and not read_only and OsConfig.load().is_cloud_path(self.pit_dir)
+		self._explicit_retention = default_max_count is not None
 		if default_max_count is None:
-			default_max_count = 0 if self._write_ahead else 10
+			default_max_count = 0 if self._write_ahead or os.getenv("RAIKEEP_ENABLE_REVOCATIONS") == "1" else 10
+		self._decisions_enabled = self._activating = False
 		self.default_max_count = default_max_count
 		self.autoload = autoload
 		self._save_state_initialized = autoload
@@ -552,11 +555,15 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 
 		self._register_path_ownership()
 
-		if self.autoload:
-			if self.canonical_file.is_file():
-				self.load()
-			self._merge_pending(self._historic_items)
-			self._publish_all_live_state()
+		try:
+			if self.autoload:
+				if self.canonical_file.is_file():
+					self.load()
+				self._merge_pending(self._historic_items)
+				self._publish_all_live_state()
+		except Exception:
+			self._release_path_ownership()
+			raise
 
 	# --- Live Mutation Tracking Mode & Properties ---
 
@@ -866,6 +873,14 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 
 	def _parse_canonical_snapshot(self, content: str) -> dict[str, PitItems]:
 		data = json.loads(content)
+		if isinstance(data, dict) and data.get("Format") == revisions.FORMAT:
+			if self._explicit_retention and self.default_max_count:
+				raise PitCorruptError("Decision-enabled pits require unlimited history.")
+			self.default_max_count = 0
+			data = data.get("Histories")
+			self._decisions_enabled = True
+		elif self._decisions_enabled:
+			raise PitCorruptError("Refusing a downgrade of an enabled pit.")
 		if not isinstance(data, list):
 			raise PitCorruptError(f"Pit snapshot in {self.canonical_file} must be a JSON array.")
 
@@ -876,6 +891,11 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 				if not isinstance(raw, dict) or not raw.get("Id"):
 					raise PitCorruptError(f"Invalid canonical history in {self.canonical_file}")
 				item = PitItem(raw, invalidate=False)
+				item._missing_revision_time = "Modified" not in raw
+				if revisions.is_decision(item):
+					if not self._decisions_enabled:
+						raise PitCorruptError("Decision encountered in legacy pit.")
+					revisions.revoked([item])
 				history = candidate.get(item.id) or PitItems.create(item.id, self.default_max_count)
 				candidate[item.id] = history.push(item)
 
@@ -920,6 +940,11 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		Adds a PitItem as a new historical fragment.
 		If refresh_modified is True, refreshes Modified to UtcNow and adopts live item.
 		"""
+		return self._add(item, refresh_modified)
+
+	def _add(self, item, refresh_modified, decision=False):
+		if not decision and isinstance(item, (dict, PitItem)) and revisions.is_decision(item):
+			raise ValueError("Reserved decision fragment.")
 		if not isinstance(item, PitItem):
 			if isinstance(item, dict):
 				item = PitItem(item)
@@ -1148,12 +1173,16 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 			pit_items = self._historic_items[key]
 			history_list: list[dict[str, Any]] = []
 			for frag in pit_items._history:
+				if not self._decisions_enabled and revisions.is_decision(frag):
+					raise PitCorruptError("Cannot write decision history in legacy format.")
 				history_list.append(frag.to_dict())
 				if not frag.is_valid():
 					dirty_frags.append(frag)
 			model.append(history_list)
 
 
+		if self._activating or self._decisions_enabled:
+			model = {"Format": revisions.FORMAT, "Histories": model}
 		# Serializes to strict canonical JSON
 		if pretty:
 			raw_json = json.dumps(model, indent="\t", sort_keys=True, ensure_ascii=False)
@@ -1240,7 +1269,13 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 					for raw in (row if isinstance(row, list) else [row]):
 						if not isinstance(raw, dict) or not raw.get("Id"):
 							raise ValueError("Expected a fragment with an Id")
-						fragments.append(PitItem(raw, invalidate=False))
+						item = PitItem(raw, invalidate=False)
+						item._missing_revision_time = "Modified" not in raw
+						if revisions.is_decision(item):
+							if not self._decisions_enabled:
+								raise PitCorruptError("Decision arrived before the enabled canonical file.")
+							revisions.revoked([item])
+						fragments.append(item)
 			except (ValueError, TypeError):
 				if result is not None:
 					result.change_files_invalid += 1
@@ -1503,6 +1538,81 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 				return slot.current
 			return default
 
+	def preview(self, without, item_id=None, at=None, with_deleted=False):
+		omit = set(without)
+		if not omit:
+			raise ValueError("Supply a full RevisionId.")
+		unresolved = omit.copy()
+		result = {}
+		with self._locker:
+			snapshot = list(self._historic_items.items())
+		for key, history in snapshot:
+			if item_id is not None and key != item_id:
+				continue
+			for row in history._history:
+				if revisions.is_decision(row) or (at is not None and datetime_to_utc_ticks(row.modified) > datetime_to_utc_ticks(at)):
+					continue
+				target = revisions.revision_id(row)
+				if target in omit:
+					if target not in unresolved:
+						raise ValueError("Ambiguous RevisionId.")
+					unresolved.remove(target)
+			rows = revisions.effective(history._history, at, omit)
+			item = PitItems(key, rows, 0).project_state(with_deleted=with_deleted)
+			if item is not None:
+				result[key] = item
+		if unresolved:
+			raise ValueError("RevisionId unavailable for the selected item and time.")
+		return result
+
+	def get_without(self, item_id, without, at=None, with_deleted=False):
+		return self.preview(without, item_id, at, with_deleted).get(item_id)
+
+	def revoke(self, item_id, revision_id, reason):
+		return self._decide(item_id, revision_id, reason, True)
+
+	def reinstate(self, item_id, revision_id, reason):
+		return self._decide(item_id, revision_id, reason, False)
+
+	def _decide(self, key, target, reason, revoke):
+		if self.read_only or self.unflagged or not reason or not reason.strip():
+			raise ValueError("A writable flagged pit and nonblank reason are required.")
+		history = self._historic_items.get(key)
+		if history is None or sum(not revisions.is_decision(r) and revisions.revision_id(r) == target for r in history) != 1:
+			raise ValueError("RevisionId unavailable for the selected item.")
+
+		def result(outcome):
+			removed = revisions.revoked(self._historic_items[key])
+			return {"RevisionId": target, "Outcome": outcome, "Status": "Revoked" if target in removed else "Active"}
+
+		if self.invalid():
+			raise ValueError("Save outstanding changes before deciding.")
+		if (target in revisions.revoked(history)) == revoke:
+			return result("Unchanged")
+		if not self._decisions_enabled:
+			if os.getenv("RAIKEEP_ENABLE_REVOCATIONS") != "1" or self.default_max_count:
+				raise ValueError("Activation requires unlimited history, coordinated upgrade and RAIKEEP_ENABLE_REVOCATIONS=1.")
+			self._activating = True
+			try:
+				if self.save(force=True).outcome != PitSaveOutcome.WROTE:
+					raise ValueError("Activation requires the Master ticket.")
+				enabled = self._read_cleanup_snapshot()
+				if not self._decisions_enabled or not any(
+					not revisions.is_decision(r) and revisions.revision_id(r) == target for r in enabled.get(key, ())
+				):
+					raise ValueError("Activation could not verify the retained target.")
+			finally:
+				self._activating = False
+		body = {"Format": revisions.FORMAT, "DecisionId": "d1-" + uuid.uuid4().hex,
+			"Action": "Revoke" if revoke else "Reinstate", "RevisionId": target, "Reason": reason, "Actor": self.exact_process_identity}
+		row = PitItem({"Id": key, revisions.MARKER: body}, modified=datetime.datetime.now(datetime.timezone.utc))
+		if not self._add(row, False, decision=True):
+			raise ValueError("Decision not appended.")
+		outcome = self.save().outcome
+		if outcome not in (PitSaveOutcome.WROTE, PitSaveOutcome.PUBLISHED_AS_CHANGES):
+			raise ValueError("Decision was not persisted.")
+		return result(outcome.value)
+
 	def get_at(
 		self,
 		item_id: str,
@@ -1518,7 +1628,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		if pit_items is None:
 			return []
 		results: list[TimeValue] = []
-		for frag in pit_items.history:
+		for frag in revisions.effective(pit_items.history):
 			val = None if frag.deleted else frag.get(property_name)
 			results.append(TimeValue(frag.modified, copy.deepcopy(val)))
 		return results
