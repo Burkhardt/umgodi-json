@@ -508,3 +508,33 @@ def test_jpit_seed_ordinary_open_retires_accounted_change(realistic_tenant):
 	source.write_text('{"Id":"NewEntry"}')
 	assert main(["seed", "Person", "--source", str(source), "-r", str(realistic_tenant), "-n"]) == 0
 	assert not change.exists() and not receipt.exists()
+
+
+@pytest.mark.parametrize("existing", ["identical", "conflicting", "corrupt"])
+def test_event_archive_recovery_keeps_unverified_evidence(tmp_path, existing) -> None:
+	import zipfile
+
+	from umgodi.store import _archive_events
+
+	events = tmp_path / "Events"
+	events.mkdir(parents=True)
+	loose = events / "one.event"
+	body = b'{"UtcTime":"2020-01-01T00:00:00Z","Message":"original"}'
+	loose.write_bytes(body)
+	target = events / "Events_20200101-0000_to_20200101-0000.zip"
+	if existing == "corrupt":
+		target.write_bytes(b"incomplete")
+	else:
+		with zipfile.ZipFile(target, "w") as archive:
+			archive.writestr(loose.name, body if existing == "identical" else b"{}")
+	prior = target.read_bytes()
+	result = PitMaintenanceResult(pit_file="", applied=True)
+	if existing == "identical":
+		_archive_events(InqPath.from_directory(events), result, True)
+		assert result.event_files_already_archived == 1 and not loose.exists()
+	else:
+		with pytest.raises(zipfile.BadZipFile if existing == "corrupt" else ValueError):
+			_archive_events(InqPath.from_directory(events), result, True)
+		assert loose.read_bytes() == body
+	assert target.read_bytes() == prior
+	assert result.event_archives_created == 0

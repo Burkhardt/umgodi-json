@@ -284,6 +284,7 @@ class JsonPitBase:
 
 		self._canonical_seen = self.canonical_file.is_file()
 		self._claim_gate = threading.Lock()
+		self._cloud_writer = not unflagged and not read_only and OsConfig.load().is_cloud_path(self.pit_dir)
 		self._claim_time = None
 		self._master_flag = MasterFlagFile(self.pit_dir, "Master")
 		self._process_flag: ProcessFlagFile | None = None
@@ -315,7 +316,11 @@ class JsonPitBase:
 			return True
 		return self._verify_claim()
 
-	_bans: ClassVar[dict[str, datetime.datetime]] = {}
+	_bans: ClassVar[dict[tuple[str, str], datetime.datetime]] = {}
+
+	@property
+	def _cooldown_key(self) -> tuple[str, str]:
+		return str(self.canonical_file), get_machine_name() if self._cloud_writer else self.exact_process_identity
 
 	def _load_timing(self):
 		target = self.pit_dir.resolve()
@@ -356,7 +361,20 @@ class JsonPitBase:
 		if not self._claim_gate.acquire(blocking=False):
 			return False, None
 		try:
-			return self._claim_available_ticket()
+			if self.unflagged or self.read_only or self._cloud_writer:
+				return self._claim_available_ticket()
+			# Share Cava's nonblocking local gate for the ticket read/replace only.
+			gate = self.pit_dir / ".cava-claim"
+			try:
+				stream = gate.open("xb")
+			except FileExistsError:
+				return False, None
+			try:
+				with stream:
+					stream.write(self.exact_process_identity.encode("utf-8"))
+				return self._claim_available_ticket()
+			finally:
+				gate.unlink(missing_ok=True)
 		finally:
 			self._claim_gate.release()
 
@@ -368,7 +386,7 @@ class JsonPitBase:
 		self._lease, pit, flag, buffer = self._load_timing()
 		self.master_flag.TICKET_DURATION = self._lease
 		self._pit_window = pit + buffer
-		key = str(self.canonical_file)
+		key = self._cooldown_key
 		try:
 			previous = self.master_flag.ticket()
 		except (ValueError, OSError):
@@ -383,14 +401,16 @@ class JsonPitBase:
 					return False, None
 				pit_ready = now + self._pit_window
 			else:
-				if previous.machine.casefold() == get_machine_name().casefold() and now < previous.written + self._pit_window:
+				same_writer = (previous.machine.casefold() == get_machine_name().casefold()
+						if self._cloud_writer else previous.owner == self.exact_process_identity)
+				if same_writer and now < previous.written + self._pit_window:
 					return False, None
 				pit_ready = min(previous.written, now) + self._pit_window
 		self.master_flag.write_ticket(MasterTicket("Held", self.exact_process_identity, now,
 			previous.written if previous else None, previous.machine if previous else ""))
 		self._claim_time = now
 		self.process_flag.update(time=now)
-		return True, max(now + flag + buffer, pit_ready)
+		return True, max(now + flag + buffer, pit_ready) if self._cloud_writer else now
 
 	def _verify_claim(self) -> bool:
 		if self.unflagged:
@@ -406,7 +426,7 @@ class JsonPitBase:
 		if not self.unflagged and self._verify_claim():
 			now = utcnow()
 			self.master_flag.write_ticket(MasterTicket("Returned", self.exact_process_identity, self._claim_time, now, get_machine_name()))
-			self._bans[str(self.canonical_file)] = now + self._pit_window
+			self._bans[self._cooldown_key] = now + self._pit_window
 			return True
 		return self.unflagged
 
@@ -452,6 +472,12 @@ class PitMaintenanceResult:
 	legacy_artifacts_observed: int = 0
 	legacy_artifacts_repaired: int = 0
 	event_files_observed: int = 0
+	event_files_eligible: int = 0
+	event_files_already_archived: int = 0
+	event_archives_observed: int = 0
+	event_archives_created: int = 0
+	event_archive_start_utc: str | None = None
+	event_archive_end_utc: str | None = None
 	event_files_archived: int = 0
 	event_files_removed: int = 0
 	event_archive_name: str | None = None
@@ -489,6 +515,12 @@ class PitMaintenanceResult:
 			"LegacyArtifactsObserved": self.legacy_artifacts_observed,
 			"LegacyArtifactsRepaired": self.legacy_artifacts_repaired,
 			"EventFilesObserved": self.event_files_observed,
+			"EventFilesEligible": self.event_files_eligible,
+			"EventFilesAlreadyArchived": self.event_files_already_archived,
+			"EventArchivesObserved": self.event_archives_observed,
+			"EventArchivesCreated": self.event_archives_created,
+			"EventArchiveStartUtc": self.event_archive_start_utc,
+			"EventArchiveEndUtc": self.event_archive_end_utc,
 			"EventFilesArchived": self.event_files_archived,
 			"EventFilesRemoved": self.event_files_removed,
 			"EventArchiveName": self.event_archive_name,
@@ -531,7 +563,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 			retain_window=retain_window,
 		)
 		# Cloud replay must preserve long C# histories. Keep explicit retention choices.
-		self._write_ahead = not unflagged and not read_only and OsConfig.load().is_cloud_path(self.pit_dir)
+		self._write_ahead = self._cloud_writer
 		self._explicit_retention = default_max_count is not None
 		if default_max_count is None:
 			default_max_count = 0 if self._write_ahead or os.getenv("RAIKEEP_ENABLE_REVOCATIONS") == "1" else 10
@@ -1474,18 +1506,27 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 						prefix, possible_hash = stem.rsplit("_", 1)
 						if len(possible_hash) == 64 and all(c in "0123456789abcdefABCDEF" for c in possible_hash):
 							result.legacy_artifacts_observed += 1
-							if options.repair_legacy_extensions or options.apply:
+							if options.apply:
 								content = safe_read_text(ef)
 								actual_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
 								if actual_hash.lower() == possible_hash.lower():
 									clean_target = events_dir / f"{prefix}.event"
 									try:
+										if clean_target.exists():
+											result.deferred.append(f"Event target already exists: {clean_target.name}")
+											continue
 										ef.rename(clean_target)
 										result.legacy_artifacts_repaired += 1
 									except Exception as ex:
 										result.failures.append(f"Legacy event rename failed for {ef.name}: {ex}")
 								else:
 									result.deferred.append(f"Legacy event file hash mismatch for {ef.name}")
+
+				if options.archive_events:
+					try:
+						_archive_events(events_dir, result, options.apply)
+					except Exception as ex:
+						result.failures.append(f"Event archive failed: {ex}")
 
 		return result
 
@@ -1730,3 +1771,71 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 
 Pit.parse_and_validate_seed_payload = staticmethod(parse_and_validate_seed_payload)  # type: ignore[attr-defined]
 PitStore = Pit
+
+
+def _archive_events(folder: InqEntry, result: PitMaintenanceResult, apply: bool) -> None:
+	"""Verify immutable copies before retiring any loose audit evidence."""
+	import zipfile
+	from .audit import PitAuditEvent
+
+	loose = {f.name: f.read_bytes() for f in folder.glob("*.event")}
+	covered = set()
+	for path in folder.glob("Events_*.zip"):
+		result.event_archives_observed += 1
+		with zipfile.ZipFile(path) as archive:
+			for info in archive.infolist():
+				name = info.filename
+				if name in loose:
+					if info.file_size != len(loose[name]) or archive.read(info) != loose[name]:
+						raise ValueError(f"Conflicting archived event {name}")
+					covered.add(name)
+
+	result.event_files_already_archived = len(covered)
+	selected = {}
+	for name, raw in loose.items():
+		if name in covered:
+			continue
+		suffix = name[:-6].rsplit("_", 1)
+		if len(suffix) == 2 and len(suffix[1]) == 64 and hashlib.sha256(raw).hexdigest() != suffix[1].lower():
+			result.deferred.append(f"Legacy event file hash mismatch for {name}")
+			continue
+		try:
+			event = PitAuditEvent.from_dict(name, json.loads(raw))
+			if event.utc_time.year == 1:
+				raise ValueError("Missing event time")
+			selected[name] = event.utc_time.astimezone(datetime.timezone.utc)
+		except (ValueError, TypeError, AttributeError, OverflowError) as ex:
+			result.deferred.append(f"Invalid event {name}: {ex}")
+
+	result.event_files_eligible = len(selected)
+	if selected:
+		start, end = min(selected.values()), max(selected.values())
+		result.event_archive_start_utc = format_iso_timestamp(start)
+		result.event_archive_end_utc = format_iso_timestamp(end)
+		result.event_archive_name = f"Events_{start:%Y%m%d-%H%M}_to_{end:%Y%m%d-%H%M}.zip"
+		if not apply:
+			return
+		target = folder / result.event_archive_name
+		metadata = {"EventCount": len(selected), "StartUtc": result.event_archive_start_utc,
+					"EndUtc": result.event_archive_end_utc, "TimeBasis": "UTC"}
+		with target.open("xb") as stream:
+			with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+				for name in sorted(selected):
+					archive.writestr(name, loose[name])
+				archive.writestr("Events.metadata.json", json.dumps(metadata))
+			stream.flush()
+			os.fsync(stream.fileno())
+		with zipfile.ZipFile(target) as archive:
+			if any(archive.read(name) != loose[name] for name in selected):
+				raise ValueError("Event archive verification failed")
+		result.event_archives_created = 1
+		result.event_files_archived = len(selected)
+		covered.update(selected)
+
+	if apply:
+		for name in covered:
+			path = folder / name
+			if path.read_bytes() != loose[name] or not safe_delete_file(path):
+				result.failures.append(f"Could not safely retire event {name}")
+			else:
+				result.event_files_removed += 1

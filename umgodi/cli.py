@@ -494,13 +494,18 @@ def cmd_seed(args: argparse.Namespace) -> int:
 
 def cmd_delete(args: argparse.Namespace) -> int:
 	"""Tombstones an entity with audited author note and 100s backdating."""
+	# Missing records must not acquire a ticket or generate a new tombstone.
+	with _open_cli_pit(args.pit, cloud=args.cloud, root=args.root, read_only=True, unflagged=True) as reader:
+		if reader.get(args.id) is None:
+			sys.stderr.write(f"[jpit] Entity '{args.id}' is already deleted or not found.\n")
+			return 1
 	with _open_cli_pit(
 		args.pit,
 		cloud=args.cloud,
 		root=args.root,
 		retain_window=getattr(args, "retain_window", False),
 	) as pit:
-		success = pit.delete_item(args.id)
+		success = pit.get(args.id) is not None and pit.delete_item(args.id)
 		if not success:
 			sys.stderr.write(f"[jpit] Entity '{args.id}' is already deleted or not found.\n")
 			return 1
@@ -1134,7 +1139,7 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 			],
 			"opts": [
 				("-s, --source <file>", "Source file for import (JSON or JSON5)"),
-				("--wwwa", "Seed the four WWWA pits from a source directory"),
+				("--wwwa", "Seed the four WWWA pits from a directory. Requires ordinary seed without --patch."),
 				("-x, --id-exists", "seed only: require every ID to exist in living state"),
 				("--patch", "Alias for --id-exists"),
 			],
@@ -1231,6 +1236,7 @@ def print_command_help(cmd: str, nologo: bool = False, use_color: bool = True) -
 		help_style.Row("-b, --debug", Icons.INFO, "enable debug output"),
 		help_style.Row("-n, --nologo", Icons.BANNER, "do not display the banner"),
 		help_style.Row("-h, --help", Icons.HELP, "print command usage"),
+		help_style.Row("-v, --version", Icons.INFO, "print version info"),
 	])
 	for line in help_style.rows(items, use_color): print(line)
 	if info.get("aliases"):
@@ -1288,6 +1294,9 @@ def print_retain_window_help(nologo: bool = False, use_color: bool = True) -> No
 class JsonPitArgumentParser(argparse.ArgumentParser):
 	"""Custom ArgumentParser that formats errors with Icons.ERROR and bold red."""
 
+	def __init__(self, *args, **kwargs):
+		super().__init__(*args, allow_abbrev=False, **kwargs)
+
 	def error(self, message: str) -> None:
 		use_color = should_color()
 		self.print_usage(sys.stderr)
@@ -1313,6 +1322,7 @@ def build_parser(prog: str | None = None) -> JsonPitArgumentParser:
 		prog = get_cli_prog_name()
 
 	common_parser = JsonPitArgumentParser(add_help=False)
+	common_parser.add_argument("-v", "--version", action="version", version=f"{prog} v{__version__}")
 	common_parser.add_argument(
 		"-c", "--cloud", "--cloudprovider",
 		default=argparse.SUPPRESS,
@@ -1344,13 +1354,6 @@ def build_parser(prog: str | None = None) -> JsonPitArgumentParser:
 		description=f"{prog} — Cloud-first distributed replicated storage CLI and Pit-Grep.",
 		parents=[common_parser],
 	)
-	parser.add_argument(
-		"-v",
-		"--version",
-		action="version",
-		version=f"%(prog)s v{__version__}",
-	)
-
 	subparsers = parser.add_subparsers(dest="command", required=True, parser_class=JsonPitArgumentParser)
 
 	# grep (Pit-Grep)
@@ -1543,6 +1546,8 @@ def main(argv: list[str] | None = None) -> int:
 		return 1
 
 	try:
+		if args.command in ("list", "ls") and getattr(args,"retain_window",False):
+			raise JsonPitError("list does not accept --window.")
 		mutating_commands = {"revoke", "reinstate", "seed", "add", "delete-item", "delete-property"}
 		if args.command in mutating_commands or (args.command == "maintain" and args.apply):
 			_require_explicit_mutation_location(args)
