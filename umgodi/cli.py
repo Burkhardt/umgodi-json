@@ -361,7 +361,7 @@ def cmd_list_discovery(args: argparse.Namespace) -> int:
 		raise JsonPitError("--all scans DefaultCloudOrder and cannot be combined with -c or --cloud.")
 
 	discoveries = _discover_tenant_roots(root, cloud, all_clouds)
-	if all_clouds:
+	if all_clouds and discoveries[0][0] is not None:
 		for provider, directory, pits in discoveries:
 			sys.stdout.write(_render_discovery(provider, directory, pits, all_clouds=True, long_listing=long_listing) + "\n")
 		return 0
