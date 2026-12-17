@@ -361,20 +361,7 @@ class JsonPitBase:
 		if not self._claim_gate.acquire(blocking=False):
 			return False, None
 		try:
-			if self.unflagged or self.read_only or self._cloud_writer:
-				return self._claim_available_ticket()
-			# Share Cava's nonblocking local gate for the ticket read/replace only.
-			gate = self.pit_dir / ".cava-claim"
-			try:
-				stream = gate.open("xb")
-			except FileExistsError:
-				return False, None
-			try:
-				with stream:
-					stream.write(self.exact_process_identity.encode("utf-8"))
-				return self._claim_available_ticket()
-			finally:
-				gate.unlink(missing_ok=True)
+			return self._claim_available_ticket()
 		finally:
 			self._claim_gate.release()
 
