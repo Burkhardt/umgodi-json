@@ -22,9 +22,13 @@ def test_write_contracts_survive_boundary_migration(pit_test_root):
 	safe_write_in_place(file, "second", backup=True, backup_dir=InqPath(pit_test_root / "backups"))
 	assert file.stat().st_ino == inode
 	assert (pit_test_root / "backups/Example.pit.bak").read_text() == "first"
-	safe_write_sibling_tmp(file, "third")
-	assert file.read_text() == "third"
-	assert not (pit_test_root / "Example.pit.tmp").exists()
+	# Only ordinary documents may exercise the sibling-swap helper.
+	document = InqFile(pit_test_root / "report.txt")
+	safe_write_in_place(document, "draft")
+	safe_write_sibling_tmp(document, "final")
+	assert document.read_text() == "final"
+	assert not (pit_test_root / "report.txt.tmp").exists()
+	assert file.read_text() == "second" and file.stat().st_ino == inode
 
 
 def test_runtime_does_not_import_pathlib_or_call_raw_open():
