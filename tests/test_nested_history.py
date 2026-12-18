@@ -39,7 +39,7 @@ def test_jpit_replays_each_id_once_per_revision(history_root, capsys):
 
 
 def test_pits_matches_jpit_history(history_root, capsys):
-	dll = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Release/net10.0/pits.dll"
+	dll = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Release/net11.0/pits.dll"
 	if not dll.is_file() or not shutil.which("dotnet"):
 		pytest.skip("Build the sibling pits Release project for cross-engine parity")
 	for key in ("A", "B"):

@@ -145,7 +145,7 @@ def test_cross_engine_seed_receipts_share_history(pit_test_root, first_engine):
 	import os
 	import subprocess
 	import sys
-	assembly = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Debug/net10.0/pits.dll"
+	assembly = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Debug/net11.0/pits.dll"
 	if not assembly.is_file():
 		pytest.skip("Cross-engine CDAT requires the locally built pits candidate.")
 	source = pit_test_root / "shared.json"

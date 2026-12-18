@@ -270,7 +270,7 @@ def test_pits_and_umgodi_query_the_same_fragments(pit_test_root, csharp_person_p
 	import shutil
 	import subprocess
 
-	assembly = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Debug/net10.0/pits.dll"
+	assembly = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Debug/net11.0/pits.dll"
 	if not assembly.is_file() or not shutil.which("dotnet"):
 		pytest.skip("Requires the local pits candidate and the .NET runtime")
 	path = pit_test_root / "Person" / "Person.pit"

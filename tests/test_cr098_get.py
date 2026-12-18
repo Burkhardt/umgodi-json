@@ -97,7 +97,7 @@ def test_retired_jq_option_is_rejected(args):
 def test_pits_and_python_commands_agree_on_shared_pit(person, cloud_tenant):
 	"""Compare real console programs when tested inside a built RAIkeep checkout."""
 	root = Path(__file__).resolve().parents[2]
-	dll = root / "PitSeeder/pits/bin/Release/net10.0/pits.dll"
+	dll = root / "PitSeeder/pits/bin/Release/net11.0/pits.dll"
 	if not dll.is_file() or not shutil.which("dotnet"):
 		pytest.skip("Build the sibling pits Release project for cross-engine parity")
 	launchers = [[sys.executable, "-m", "umgodi.cli"], ["dotnet", str(dll)]]

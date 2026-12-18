@@ -229,7 +229,7 @@ def test_cr047_tc09_cross_engine_parity_with_csharp_pits(pit_test_root) -> None:
 	CR047 Cross-Engine Parity:
 	Verifies that C# pits v4.4.5 and Python jpit v4.4.5 behave identically on the same disk storage.
 	"""
-	candidate = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Debug/net10.0/pits.dll"
+	candidate = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Debug/net11.0/pits.dll"
 	pits_bin = shutil.which("dotnet") if candidate.is_file() else shutil.which("pits")
 	pits_command = [pits_bin, str(candidate)] if candidate.is_file() else [pits_bin]
 	if not pits_bin:
