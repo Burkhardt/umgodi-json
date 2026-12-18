@@ -40,7 +40,7 @@ from .store import (
 	parse_and_validate_seed_payload,
 )
 
-__version__ = "4.9.0"
+__version__ = "5.0.0"
 
 __all__ = [
 	"Pit",
