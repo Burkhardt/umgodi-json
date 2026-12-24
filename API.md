@@ -1,4 +1,4 @@
-# umgodi API Reference (v5.0.1)
+# umgodi API Reference (v5.1.0)
 
 The `umgodi-json` distribution provides the public `umgodi` API and uses Inqaba for shared filesystem and configuration operations.
 
