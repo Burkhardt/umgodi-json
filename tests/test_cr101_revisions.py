@@ -1,4 +1,5 @@
 """CR101 retained history, decision convergence and detached projections."""
+from .pit_fixtures import install_history
 import json
 from pathlib import Path
 
@@ -22,11 +23,10 @@ def rid(raw):
 
 
 def setup_pit(root, *rows, enabled=False):
-	path = root / "Driver" / "Driver.pit"
-	path.parent.mkdir()
+	directory = root / "Driver"
+	directory.mkdir()
 	model = [[r] for r in rows]
-	path.write_text(json.dumps({"Format": rev.FORMAT, "Histories": model} if enabled else model))
-	return path
+	return install_history(directory, {"Format": rev.FORMAT, "Histories": model} if enabled else model)
 
 
 def test_shared_bytes():

@@ -4,6 +4,7 @@ Unit and integration tests for the jpit developer CLI and Pit-Grep engine.
 
 from __future__ import annotations
 
+from .pit_fixtures import copy_csharp_person, empty_pit, snapshot_bytes
 import contextlib
 import io
 import json
@@ -146,13 +147,13 @@ def test_cli_list_discovery_and_ls_alias(pit_test_root) -> None:
 		root = Path(tmp_dir)
 		# Create four mock pits to test positional color sequence
 		(root / "PitAlpha").mkdir()
-		(root / "PitAlpha" / "PitAlpha.pit").write_text("{}", encoding="utf-8")
+		empty_pit(root / "PitAlpha")
 		(root / "PitBeta").mkdir()
-		(root / "PitBeta" / "PitBeta.pit").write_text("{}", encoding="utf-8")
+		empty_pit(root / "PitBeta")
 		(root / "PitGamma").mkdir()
-		(root / "PitGamma" / "PitGamma.pit").write_text("{}", encoding="utf-8")
+		empty_pit(root / "PitGamma")
 		(root / "PitDelta").mkdir()
-		(root / "PitDelta" / "PitDelta.pit").write_text("{}", encoding="utf-8")
+		empty_pit(root / "PitDelta")
 
 		# 1. Test jpit list -r <root>
 		f_out = io.StringIO()
@@ -242,8 +243,7 @@ def test_general_help_shows_wwwa_pit_status_only_when_explicit_or_contextual(pit
 
 		person_dir = root / "Person"
 		person_dir.mkdir()
-		person_file = person_dir / "Person.pit"
-		person_file.write_text("{}", encoding="utf-8")
+		person_file = empty_pit(person_dir)
 
 		contextual = io.StringIO()
 		with contextlib.redirect_stdout(contextual):
@@ -266,17 +266,17 @@ def test_discovery_output_uses_trailing_directory_separator() -> None:
 	assert output == "[ParityCloud] (/tmp/diagram-fixture/): 1 pit(s) found\n  Activity"
 
 
-def test_pits_and_umgodi_query_the_same_fragments(pit_test_root, csharp_person_pit, capsys):
+def test_pits_and_umgodi_query_the_same_fragments(pit_test_root, capsys):
 	import shutil
 	import subprocess
 
 	assembly = Path(__file__).resolve().parents[2] / "PitSeeder/pits/bin/Debug/net11.0/pits.dll"
 	if not assembly.is_file() or not shutil.which("dotnet"):
 		pytest.skip("Requires the local pits candidate and the .NET runtime")
-	path = pit_test_root / "Person" / "Person.pit"
-	path.parent.mkdir()
-	shutil.copyfile(csharp_person_pit, path)
-	before = path.read_bytes()
+	directory = pit_test_root / "Person"
+	directory.mkdir()
+	path = copy_csharp_person(directory)
+	before = snapshot_bytes(directory)
 	for args in (["grep", "^adele$", str(path), "-i", "-e", "-p", "Name", "--json"],
 			["history", str(path), "7010"]):
 		assert main(args) == 0
@@ -290,5 +290,5 @@ def test_pits_and_umgodi_query_the_same_fragments(pit_test_root, csharp_person_p
 			from umgodi.canonical import parse_iso_timestamp
 			assert parse_iso_timestamp(actual.pop("Modified")) == parse_iso_timestamp(expected.pop("Modified"))
 			assert actual == expected
-	assert path.read_bytes() == before
+	assert snapshot_bytes(directory) == before
 	assert list(path.parent.iterdir()) == [path]

@@ -1,3 +1,4 @@
+from .pit_fixtures import snapshot_bytes
 from inqaba import InqPath
 import contextlib
 import io
@@ -35,14 +36,14 @@ def test_export_real_pit_in_configured_test_cloud(cloud_tenant) -> None:
 
 def test_directory_export_uses_the_pit_name_and_preserves_source(pit_test_root: Path, tmp_path: Path) -> None:
 	seed(pit_test_root, "Person", {"Id": "Customer1", "Name": "Example"})
-	source = pit_test_root / "Person" / "Person.pit"
-	before = source.read_bytes()
+	source = pit_test_root / "Person"
+	before = snapshot_bytes(source)
 	destination = tmp_path / "exports"
 	code, output, error = run("export", "Person", "-r", str(pit_test_root), "--out-dir", str(destination))
 	assert code == 0, error
 	assert json.loads((destination / "Person.json").read_text())[0]["Id"] == "Customer1"
 	assert "Exported Person" in output
-	assert source.read_bytes() == before
+	assert snapshot_bytes(source) == before
 	assert not list((pit_test_root / "Person").glob("*.flag"))
 
 

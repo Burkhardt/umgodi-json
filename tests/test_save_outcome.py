@@ -1,3 +1,4 @@
+from .pit_fixtures import empty_pit
 from inqaba import InqPath
 import asyncio
 import json
@@ -23,8 +24,7 @@ def test_canonical_write_and_clean_save(pit_test_root):
 def test_foreign_lease_reports_only_published_fragments(pit_test_root):
 	directory = pit_test_root / "Person"
 	directory.mkdir()
-	canonical = directory / "Person.pit"
-	canonical.write_text("[]")
+	canonical = empty_pit(directory)
 	stamp = canonical.stat().st_mtime_ns
 	with Pit.open(InqPath.from_directory(directory)) as pit:
 		pit.master_flag.update(originator="Remote-app-123")
@@ -37,14 +37,14 @@ def test_foreign_lease_reports_only_published_fragments(pit_test_root):
 		assert [row["Id"] for row in json.loads(change.read_text())] == ["X1", "X2"]
 		assert not list(directory.glob("*.receipt"))
 		assert not pit.invalid()
-		assert canonical.read_text() == "[]"
+		assert pit.canonical_file.read_bytes() == b"[]"
 		assert canonical.stat().st_mtime_ns == stamp
 
 
 def test_explicit_load_and_read_only(pit_test_root):
 	directory = pit_test_root / "Person"
 	directory.mkdir()
-	(directory / "Person.pit").write_text("[]")
+	empty_pit(directory)
 	with Pit.open(InqPath.from_directory(directory), autoload=False) as pit:
 		assert pit.save() == PitSaveResult(PitSaveOutcome.PIT_NOT_LOADED)
 		assert pit.load()

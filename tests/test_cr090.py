@@ -1,3 +1,4 @@
+from .pit_fixtures import empty_pit
 from inqaba import InqPath
 import datetime
 
@@ -14,7 +15,7 @@ from umgodi.store import Pit, PitSaveOutcome, PitSaveResult
 def pit(pit_test_root):
 	directory = pit_test_root / "Tenant" / "Person"
 	directory.mkdir(parents=True)
-	(directory / "Person.pit").write_text("[]")
+	empty_pit(directory)
 	instance = Pit(InqPath.from_directory(directory), "Person")
 	yield instance
 	instance.close(save_dirty=False)

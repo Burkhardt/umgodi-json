@@ -1,4 +1,5 @@
 """Agent-facing jpit contract, including the umgodi console entry point."""
+from .pit_fixtures import install_history
 import json
 from pathlib import Path
 import shutil
@@ -24,13 +25,12 @@ def person(cloud_tenant):
 	_, tenant = cloud_tenant
 	directory = tenant / "Person"
 	directory.mkdir()
-	path = directory / "Person.pit"
-	path.write_text(json.dumps([
+	install_history(directory, [
 		[{"Id": "Max", "Modified": T1, "Deleted": False, "Address": {"Zip": "8001"}, "Email": "first"},
 		 {"Id": "Max", "Modified": "2026-12-02T10:00:00.0000001Z", "Deleted": False, "Email": "last"}],
 		[{"Id": "Absent", "Modified": T1, "Deleted": False}],
 		[{"Id": "Gone", "Modified": T1, "Deleted": False}, {"Id": "Gone", "Modified": T2, "Deleted": True}],
-	]))
+	])
 	ChangeFile.create(directory, PitItem({"Id": "Max", "Pending": "arrived"}, modified=parse_iso_timestamp(T2)), "CR098-test-1")
 	return tenant
 

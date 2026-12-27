@@ -1,4 +1,5 @@
 """Single-host AIA contracts. Engenho owns cross-machine propagation checks."""
+from .pit_fixtures import empty_pit
 import json
 
 import pytest
@@ -47,7 +48,7 @@ def test_g07_one_delta_sets_and_tombstones(seeded):
 def test_load_adopts_peer_and_preserves_edits(pit_test_root, dirty):
 	directory = pit_test_root / "Activity"
 	directory.mkdir()
-	(directory / "Activity.pit").write_text("[]")
+	empty_pit(directory)
 	path = InqPath.from_directory(directory)
 	with Pit.open(path) as pit:
 		if dirty:

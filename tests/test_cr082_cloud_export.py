@@ -1,6 +1,7 @@
 """CR082: tenant resolution and honest missing-snapshot export failures."""
 from __future__ import annotations
 
+from .pit_fixtures import empty_pit, install_history, snapshot_bytes
 import json
 from pathlib import Path
 
@@ -11,10 +12,9 @@ from umgodi.audit import PitAudit
 
 
 def snapshot(root: Path, name: str = "Object", item_id: str = "CloudItem") -> Path:
-	path = root / name / f"{name}.pit"
-	path.parent.mkdir(parents=True, exist_ok=True)
-	path.write_text(json.dumps([[{"Id": item_id, "Name": item_id}]]), encoding="utf-8")
-	return path
+	directory = root / name
+	directory.mkdir(parents=True, exist_ok=True)
+	return install_history(directory, [[{"Id": item_id, "Name": item_id}]])
 
 
 @pytest.fixture
@@ -123,9 +123,9 @@ def test_missing_wwwa_member_fails_without_creating_output_directory(clouds, tmp
 	assert not destination.exists()
 
 
-def test_existing_empty_snapshot_is_a_successful_empty_export(clouds, capsys):
-	provider, tenant = clouds
-	(tenant / "Object" / "Object.pit").write_text("[]", encoding="utf-8")
+def test_existing_empty_snapshot_is_a_successful_empty_export(cloud_tenant, capsys):
+	provider, tenant = cloud_tenant
+	empty_pit(tenant / "Object")
 	assert main(["export", "Object", "-r", tenant.name, "-c", provider, "--json"]) == 0
 	result = capsys.readouterr()
 	assert json.loads(result.out) == [] and result.err == ""
@@ -154,10 +154,10 @@ def test_cr069_explicit_write_destination_is_still_required(clouds, monkeypatch,
 	working_dir.mkdir()
 	monkeypatch.chdir(working_dir)
 	local_file = snapshot(working_dir / tenant.name, item_id="LocalDecoy")
-	before = cloud_file.read_bytes(), local_file.read_bytes()
+	before = snapshot_bytes(cloud_file.parent), snapshot_bytes(local_file.parent)
 	assert main([*command, "-r", tenant.name]) == 1
 	result = capsys.readouterr()
 	assert "Supply -c <provider> or an explicit local directory path" in result.err
 	assert result.out == ""
-	assert (cloud_file.read_bytes(), local_file.read_bytes()) == before
+	assert (snapshot_bytes(cloud_file.parent), snapshot_bytes(local_file.parent)) == before
 	assert not list(tenant.rglob("*.flag"))

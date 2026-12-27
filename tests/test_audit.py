@@ -5,6 +5,7 @@ Provides 100% parity verification with C# pits audit.
 
 from __future__ import annotations
 
+from .pit_fixtures import empty_pit
 import argparse
 import datetime
 import io
@@ -193,8 +194,7 @@ def test_filtering_by_machine_and_level(pit_test_root) -> None:
 def test_audit_cli_validation_rules(pit_test_root) -> None:
 	with tempfile.TemporaryDirectory(dir=pit_test_root) as tmpdir:
 		p = Path(tmpdir)
-		pit_file = p / "TestPit.pit"
-		pit_file.write_text("{}", encoding="utf-8")
+		pit_file = empty_pit(p, "TestPit")
 
 		# 1. Mutually exclusive pit and --wwwa
 		args1 = argparse.Namespace(pit=str(pit_file), wwwa=True)
@@ -225,7 +225,7 @@ def test_audit_cli_output_table_and_json(pit_test_root) -> None:
 		p = Path(tmpdir)
 		events_dir = p / "Events"
 		events_dir.mkdir(parents=True)
-		(p / "TestPit.pit").write_text("{}", encoding="utf-8")
+		empty_pit(p, "TestPit")
 
 		ev = {
 			"Machine": "HostA",
@@ -279,7 +279,7 @@ def test_audit_wwwa_cloud_not_hijacked_by_local_cwd_directory(cloud_tenant, tmp_
 	for pit in ("Activity", "Object", "Person", "Place"):
 		directory = tenant / pit
 		directory.mkdir()
-		(directory / f"{pit}.pit").write_text("[]", encoding="utf-8")
+		empty_pit(directory)
 	args = argparse.Namespace(pit=None, wwwa=True, cloud=provider, root=tenant.name,
 		json=True, machine="all", level="Trace", apply=False, prune_process_flags=False,
 		older_than=None, repair_legacy_extensions=False, archive_events=False)

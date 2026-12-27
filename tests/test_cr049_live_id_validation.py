@@ -6,6 +6,7 @@ Exercises 100% lockstep parity with C# pits / JsonPit v4.4.6.
 
 from __future__ import annotations
 
+from .pit_fixtures import install_history
 from inqaba import InqPath
 
 import contextlib
@@ -99,7 +100,7 @@ def test_cr049_a05_historical_placeholder_can_load_and_be_deleted(pit_test_root)
 		pit_dir.mkdir(parents=True)
 		# Write a legacy .pit file with a placeholder entity
 		historical_payload = [[{"Id": "{LegacyPlaceholder}", "Name": "Old", "Modified": "2026-01-01T00:00:00Z"}]]
-		(pit_dir / "HistoricalPit.pit").write_text(json.dumps(historical_payload), encoding="utf-8")
+		install_history(pit_dir, historical_payload)
 
 		# Loading succeeds
 		with Pit.open(InqPath.from_directory(pit_dir), read_only=False) as pit:

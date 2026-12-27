@@ -6,6 +6,7 @@ process flag pruning with --older-than, legacy event repairs, and JSON schema ou
 
 from __future__ import annotations
 
+from .pit_fixtures import empty_pit, install_history, snapshot_bytes
 from inqaba import InqPath
 
 import argparse
@@ -56,8 +57,8 @@ def test_maintain_dry_run_report_only(pit_test_root) -> None:
 	with tempfile.TemporaryDirectory(dir=pit_test_root) as tmp:
 		pit_dir = Path(tmp) / "TestPit"
 		pit_dir.mkdir(parents=True)
-		canonical = pit_dir / "TestPit.pit"
-		canonical.write_text("[]\n", encoding="utf-8")
+		canonical = empty_pit(pit_dir)
+		before = snapshot_bytes(pit_dir), canonical.stat().st_mtime_ns
 
 		# Create an expired process flag
 		old_time = utcnow() - datetime.timedelta(hours=2)
@@ -82,15 +83,14 @@ def test_maintain_dry_run_report_only(pit_test_root) -> None:
 		# On disk, nothing was removed or modified
 		assert cf_file.is_file()
 		assert flag_file.is_file()
-		assert canonical.read_text(encoding="utf-8") == "[]\n"
+		assert (snapshot_bytes(pit_dir), canonical.stat().st_mtime_ns) == before
 
 
 def test_maintain_apply_reconciliation_and_receipt_grace(pit_test_root) -> None:
 	with tempfile.TemporaryDirectory(dir=pit_test_root) as tmp:
 		pit_dir = Path(tmp) / "TestPit"
 		pit_dir.mkdir(parents=True)
-		canonical = pit_dir / "TestPit.pit"
-		canonical.write_text("[]\n", encoding="utf-8")
+		empty_pit(pit_dir)
 
 		change_item = PitItem({"Id": "item-abc", "Status": "Active"})
 		cf_file = ChangeFile.create(pit_dir, change_item, "Host-Proc-5555")
@@ -127,8 +127,7 @@ def test_maintain_prune_process_flags(pit_test_root) -> None:
 	with tempfile.TemporaryDirectory(dir=pit_test_root) as tmp:
 		pit_dir = Path(tmp) / "TestPit"
 		pit_dir.mkdir(parents=True)
-		canonical = pit_dir / "TestPit.pit"
-		canonical.write_text("[]\n", encoding="utf-8")
+		empty_pit(pit_dir)
 
 		now = utcnow()
 
@@ -177,7 +176,7 @@ def test_maintain_repair_legacy_events(pit_test_root) -> None:
 	with tempfile.TemporaryDirectory(dir=pit_test_root) as tmp:
 		pit_dir = Path(tmp) / "TestPit"
 		pit_dir.mkdir(parents=True)
-		(pit_dir / "TestPit.pit").write_text("[]\n", encoding="utf-8")
+		empty_pit(pit_dir)
 
 		events_dir = pit_dir / "Events"
 		events_dir.mkdir()
@@ -272,8 +271,7 @@ def test_maintain_cli_json_schema(pit_test_root) -> None:
 	with tempfile.TemporaryDirectory(dir=pit_test_root) as tmp:
 		pit_dir = Path(tmp) / "TestPit"
 		pit_dir.mkdir(parents=True)
-		canonical = pit_dir / "TestPit.pit"
-		canonical.write_text("[]\n", encoding="utf-8")
+		empty_pit(pit_dir)
 
 		args = argparse.Namespace(
 			pit=str(pit_dir),
@@ -325,7 +323,7 @@ def test_maintain_wwwa_cloud_not_hijacked_by_local_cwd_directory(cloud_tenant, t
 	for pit in ("Activity", "Object", "Person", "Place"):
 		directory = tenant / pit
 		directory.mkdir()
-		(directory / f"{pit}.pit").write_text("[]", encoding="utf-8")
+		empty_pit(directory)
 	args = argparse.Namespace(pit=None, wwwa=True, cloud=provider, root=tenant.name,
 		json=True, machine="all", level="Trace", apply=False, prune_process_flags=False,
 		older_than=None, repair_legacy_extensions=False, archive_events=False)
@@ -387,7 +385,7 @@ def test_jpit_maintain_historical_store_retires_elapsed_receipt(realistic_tenant
 	assert not change.exists() and not receipt.exists()
 	assert pending.is_file() and pending.with_suffix(".receipt").is_file()
 	assert MasterFlagFile(directory).ticket().state == "Returned"
-	data = json.loads((directory / "HistoricalCli.pit").read_text())
+	data = json.loads(snapshot_bytes(directory))
 	assert {fragment["Id"] for history in data for fragment in history} == {"First", "Second"}
 	assert all(fragment["Modified"] == old for history in data for fragment in history)
 
@@ -465,8 +463,7 @@ def test_writable_open_preserves_backlog_until_maintenance(realistic_tenant):
 		changes.append(change)
 		if index < 101:
 			change.with_suffix(".receipt").write_text(eligible if index < 100 else format_iso_timestamp(utcnow()))
-	canonical = directory / "Backlog.pit"
-	canonical.write_text(json.dumps(data))
+	canonical = install_history(directory, data)
 	last_write = canonical.stat().st_mtime_ns
 	with Pit.open(InqPath.from_directory(directory), read_only=True, unflagged=True):
 		assert all(change.is_file() for change in changes)
@@ -483,7 +480,7 @@ def test_jpit_maintain_apply_respects_foreign_lease(realistic_tenant, capsys):
 	directory = realistic_tenant / "Busy"
 	directory.mkdir()
 	item = PitItem({"Id": "Canonical"})
-	(directory / "Busy.pit").write_text(json.dumps([[item.to_dict()]]))
+	install_history(directory, [[item.to_dict()]])
 	change = ChangeFile.create(directory, item, "Peer-app-42")
 	receipt = change.with_suffix(".receipt")
 	receipt.write_text(format_iso_timestamp(utcnow() - datetime.timedelta(minutes=11)))
@@ -500,7 +497,7 @@ def test_jpit_seed_ordinary_open_retires_accounted_change(realistic_tenant):
 	directory = realistic_tenant / "Person"
 	directory.mkdir()
 	item = PitItem({"Id": "Imported"})
-	(directory / "Person.pit").write_text(json.dumps([[item.to_dict()]]))
+	install_history(directory, [[item.to_dict()]])
 	change = ChangeFile.create(directory, item, "Peer-app-42")
 	receipt = change.with_suffix(".receipt")
 	receipt.write_text(format_iso_timestamp(utcnow() - datetime.timedelta(minutes=11)))

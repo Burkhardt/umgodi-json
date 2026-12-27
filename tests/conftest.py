@@ -1,5 +1,5 @@
+from .pit_fixtures import copy_csharp_person
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -74,7 +74,4 @@ def pit_test_root(configured_test_cloud):
 
 @pytest.fixture
 def csharp_person_pit(pit_test_root):
-	source = Path(__file__).parent / "fixtures" / "Person.pit"
-	destination = pit_test_root / "Person.pit"
-	shutil.copyfile(source, destination)
-	return destination
+	return copy_csharp_person(pit_test_root)

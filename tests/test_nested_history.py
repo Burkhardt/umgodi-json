@@ -1,4 +1,5 @@
 """A ChangeFile group boundary must never decide which revisions survive."""
+from .pit_fixtures import empty_pit
 import json
 from pathlib import Path
 import shutil
@@ -24,7 +25,7 @@ def history_root(pit_test_root, request):
 	}[request.param]
 	directory = pit_test_root / "Revisions"
 	directory.mkdir()
-	(directory / "Revisions.pit").write_text("[]", encoding="utf-8")
+	empty_pit(directory)
 	payload, digest = canonical_with_hash(rows)
 	stem = ChangeFile.compose_name(parse_iso_timestamp(last["Modified"]), "Peer-app-42", digest)
 	(directory / f"{stem}.json").write_text(payload, encoding="utf-8")
