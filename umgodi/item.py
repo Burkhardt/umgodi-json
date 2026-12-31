@@ -250,6 +250,20 @@ def _reconcile_dict(target: dict[str, Any], source: dict[str, Any], observer: An
 			del target[k]
 
 
+class NullPropertyError(ValueError):
+	"""A public patch attempted to supply an implicit tombstone."""
+
+
+def reject_null_properties(payload: dict[str, Any], prefix: str = "") -> None:
+	# Arrays are atomic data. Only object merge paths can encode deletion.
+	for key, value in payload.items():
+		path = f"{prefix}{key}"
+		if value is None:
+			raise NullPropertyError(f"Property '{path}' cannot be null. Omit it or call delete_property or delete_property_path.")
+		if isinstance(value, dict):
+			reject_null_properties(value, path + ".")
+
+
 class PitItem(MutableMapping[str, Any]):
 	"""
 	JSON-backed living domain entity with metadata and change tracking.
@@ -325,6 +339,8 @@ class PitItem(MutableMapping[str, Any]):
 			self._data["Id"] = str(initial)
 
 		# Explicit overrides
+		if invalidate and self._client_supplied_lifecycle_attribute is None:
+			reject_null_properties(self._data)
 		if id is not None:
 			self._data["Id"] = id
 		elif "Id" not in self._data and "id" in self._data:
@@ -397,12 +413,41 @@ class PitItem(MutableMapping[str, Any]):
 				f"Cannot manually set lifecycle attribute '{attr}' on live entity creation."
 			)
 
+		if self.deleted:
+			raise ProtectedAttributeError("Use delete_item to remove an item.")
+		reject_null_properties(self._data)
+
 	def bind(self, pit: Any) -> PitItem:
 		"""Binds this living entity to its parent Pit container."""
 		self._pit_ref = weakref.ref(pit) if pit is not None else None
 		self._bound_id = self.id
 		self._data = _wrap_observable(self._data, self._on_mutation)
+		self._remember_buckets()
 		return self
+
+	def _remember_buckets(self) -> None:
+		self._buckets = {}
+
+		def visit(bucket):
+			self._buckets[id(bucket)] = bucket
+			for value in bucket.values():
+				if isinstance(value, dict):
+					visit(value)
+
+		visit(self._data)
+
+	def _validate_live_removals(self, before: dict[str, Any]) -> None:
+		def visit(old, current, prefix):
+			# A newly assigned object replaces its subtree. Missing keys on the
+			# same object are raw deletions and require an explicit method.
+			if id(current) not in self._buckets:
+				return
+			for key, value in old.items():
+				if key not in current:
+					raise ValueError(f"Cannot remove '{prefix}{key}' directly. Use delete_property or delete_property_path.")
+				if isinstance(value, dict) and isinstance(current[key], dict):
+					visit(value, current[key], prefix + ".")
+		visit(before, self._data, "")
 
 	def _reconcile_from(self, source: PitItem | dict[str, Any]) -> None:
 		"""Reconciles internal state from incoming source while preserving held object references."""
@@ -417,6 +462,7 @@ class PitItem(MutableMapping[str, Any]):
 				self.deleted = bool(src_dict["Deleted"])
 			if "Note" in src_dict:
 				self.note = str(src_dict["Note"])
+			self._remember_buckets()
 		finally:
 			self._refreshing = False
 
@@ -550,6 +596,8 @@ class PitItem(MutableMapping[str, Any]):
 					"Use 'jpit delete-item' to delete an entity."
 				)
 
+		reject_null_properties(payload)
+
 	def delete_property(self, property_name: str) -> None:
 		"""
 		Appends a property tombstone by setting the top-level property to None (JSON null).
@@ -558,13 +606,12 @@ class PitItem(MutableMapping[str, Any]):
 		"""
 		if property_name.lower() in ("id", "modified", "deleted"):
 			raise ProtectedAttributeError(f"Cannot tombstone protected attribute '{property_name}'.")
-		if self.pit is None:
-			self.deleted = False
+		if self.pit is not None:
+			self.pit._delete_live_property(self, [property_name])
+			return
+		self.deleted = False
 		self._data[property_name] = None
-		if self.pit is None:
-			self.invalidate()
-		else:
-			self._on_mutation()
+		self.invalidate()
 
 	def delete_property_path(self, property_path: str) -> None:
 		"""
@@ -585,6 +632,9 @@ class PitItem(MutableMapping[str, Any]):
 			self.delete_property(segments[0])
 			return
 
+		if self.pit is not None:
+			self.pit._delete_live_property(self, segments)
+			return
 		container = self._data
 		for seg in segments[:-1]:
 			val = container.get(seg)
@@ -667,10 +717,13 @@ class PitItem(MutableMapping[str, Any]):
 			):
 				raise ProtectedAttributeError(f"Cannot manually mutate protected attribute '{key}'.")
 
+		reject_null_properties(obj)
+		canonical_json(obj)  # Reject unsupported values before mutating a tracked bucket.
+
 	def extend_with(self, obj: dict[str, Any]) -> bool:
 		"""
 		Deep merges a dictionary into this entity.
-		Arrays are replaced; objects are recursively merged; nulls (tombstones) are preserved.
+		Arrays replace values. Use explicit deletion methods for tombstones.
 		If bound to a Pit, automatically dispatches a single sparse delta fragment.
 		Returns True if any value was modified.
 		"""
@@ -756,6 +809,8 @@ class PitItem(MutableMapping[str, Any]):
 			raise ProtectedAttributeError("Cannot mutate Id property directly. Use Pit.rename_id().")
 		elif key.lower() in ("modified", "deleted"):
 			raise ProtectedAttributeError(f"Cannot manually mutate protected attribute '{key}'.")
+		elif value is None and self.pit is not None:
+			reject_null_properties({key: value})
 		elif key == "Note":
 			self.note = str(value)
 		else:

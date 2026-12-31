@@ -126,8 +126,10 @@ def test_latest_fragment_policy_and_live_identity_are_preserved(pit_test_root, m
 		# Same projected Name, different latest fragment: keep accepting this write.
 		assert pit.add(PitItem({"Id": "A", "Name": "same"}))
 		assert pit["A"] is item and len(pit.historic_items["A"]) == 2
-		assert pit.add(PitItem({"Id": "A", "Other": None}))
-		assert not pit.add(PitItem({"Id": "A", "Other": None}))
+		with pytest.raises(ValueError):
+			pit.add(PitItem(json.loads('{"Id":"A","Other":null}')))
+		item.delete_property("Other")
+		item.delete_property("Other")
 		assert "Other" not in pit["A"]
 		assert len(pit.historic_items["A"]) == 3
 

@@ -399,9 +399,14 @@ def cmd_seed(args: argparse.Namespace) -> int:
 	if args.wwwa:
 		if args.pit or require_existing or args.source == "-":
 			raise JsonPitError("Bulk seed requires --wwwa --source <directory> and accepts neither a PitName nor --patch.")
+		batches = []
 		for name in ("Person", "Object", "Place", "Activity"):
-			options = vars(args) | {"pit": name, "source": str(InqEntry(args.source) / f"{name}.json5"), "wwwa": False}
-			code = cmd_seed(argparse.Namespace(**options))
+			source = InqEntry(args.source) / f"{name}.json5"
+			options = vars(args) | {"pit": name, "source": str(source), "wwwa": False}
+			rows = parse_and_validate_seed_payload(source.read_text(encoding="utf-8"), str(source))
+			batches.append((argparse.Namespace(**options), rows))
+		for options, rows in batches:
+			code = _seed_validated(options, rows, False)
 			if code:
 				return code
 		return 0
@@ -433,6 +438,10 @@ def cmd_seed(args: argparse.Namespace) -> int:
 			sys.stderr.write(f"[jpit] Error: {msg}\n")
 		return 1
 
+	return _seed_validated(args, items_to_add, require_existing)
+
+
+def _seed_validated(args, items_to_add, require_existing):
 	if require_existing and not items_to_add:
 		sys.stderr.write("error: Patch source contained 0 entities.\n")
 		return 1

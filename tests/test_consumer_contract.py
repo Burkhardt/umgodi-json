@@ -31,14 +31,13 @@ def test_g06_array_delta_replaces_all_entries(seeded):
 	assert seeded["A1"]["Steps"] == ["new"]
 
 
-def test_g07_one_delta_sets_and_tombstones(seeded):
-	delta = PitItem(id="A1")
-	delta.extend_with({"Status": "Doing"})
-	delta.delete_property_path("UseCase")
-	assert seeded.add(delta)
-	newest, original = seeded.historic_items["A1"].history
+def test_g07_set_and_delete_have_independent_revisions(seeded):
+	item = seeded["A1"]
+	item.extend_with({"Status": "Doing"})
+	item.delete_property_path("UseCase")
+	newest, update, original = seeded.historic_items["A1"].history
 	assert original["UseCase"] == "Create"
-	assert newest["Status"] == "Doing"
+	assert update["Status"] == "Doing" and "Status" not in newest and "UseCase" not in update
 	assert "UseCase" in newest and newest["UseCase"] is None
 	assert seeded["A1"]["Status"] == "Doing"
 	assert "UseCase" not in seeded["A1"]
@@ -75,10 +74,8 @@ def test_load_adopts_peer_and_preserves_edits(pit_test_root, dirty):
 		assert reader["A1"]["Name"] == "Peer"
 
 
-def test_g05_fresh_fragment_tombstones_only_one_nested_key(seeded):
-	delta = PitItem(id="A1")
-	delta.delete_property_path("Who.Observer")
-	assert seeded.add(delta)
+def test_g05_live_delete_tombstones_only_one_nested_key(seeded):
+	seeded["A1"].delete_property_path("Who.Observer")
 	assert seeded.historic_items["A1"].history[0]["Who"] == {"Observer": None}
 	assert seeded["A1"]["Who"] == {"Owner": "O"}
 

@@ -65,7 +65,7 @@ def test_set_property_nested_object_same_value_does_not_change_modified() -> Non
 	assert meta["venue"] == "IEX"
 
 
-def test_set_property_nested_object_deep_merges_replaces_arrays_and_retains_null_tombstones() -> None:
+def test_set_property_nested_object_deep_merges_replaces_arrays_and_preserves_omissions() -> None:
 	item = PitItem("AAPL")
 	item.set_property({
 		"Meta": {
@@ -75,11 +75,10 @@ def test_set_property_nested_object_deep_merges_replaces_arrays_and_retains_null
 		}
 	})
 
-	# Merge patch with replaced array and null tombstone on Notes
+	# Merge patch with replaced array and omitted Notes
 	item.set_property({
 		"Meta": {
 			"Feeds": ["backup"],
-			"Notes": None,
 			"Extra": 42,
 		}
 	})
@@ -87,5 +86,5 @@ def test_set_property_nested_object_deep_merges_replaces_arrays_and_retains_null
 	meta = item["Meta"]
 	assert meta["Venue"] == "NASDAQ"
 	assert meta["Feeds"] == ["backup"]
-	assert meta["Notes"] is None
+	assert meta["Notes"] == "active"
 	assert meta["Extra"] == 42

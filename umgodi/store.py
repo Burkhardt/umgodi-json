@@ -60,7 +60,8 @@ from .fs import (
 )
 from .history import PitItems
 from . import revisions
-from .item import PitItem, TimestampedValue
+from .exceptions import TombstoneError
+from .item import PitItem, TimestampedValue, reject_null_properties
 
 
 class PitSaveOutcome(str, enum.Enum):
@@ -619,10 +620,12 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 			return False
 		current_dict = live.to_dict()
 		changes = dict_difference(slot.baseline, current_dict)
-		if not changes:
-			return False
 		try:
+			reject_null_properties(current_dict)
+			if not changes:
+				return False
 			validate_property_mutation_payload(changes)
+			live._validate_live_removals(slot.baseline)
 			sparse_payload = copy.deepcopy(changes)
 			item_id = slot.id or getattr(live, "_bound_id", None) or live.id
 			sparse_payload["Id"] = item_id
@@ -640,6 +643,27 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		for slot in list(self._live_items.values()):
 			with slot.gate:
 				self._flush_live_item(slot)
+
+	def _delete_live_property(self, live: PitItem, segments: list[str]) -> None:
+		self._ensure_live_owner(live)
+		slot = self._live_items[live.id]
+		with slot.gate:
+			self._ensure_live_owner(live)
+			self._flush_live_item(slot)
+			container = slot.baseline
+			for key in segments[:-1]:
+				if key not in container:
+					return
+				container = container[key]
+				if not isinstance(container, dict):
+					raise TombstoneError(f"Cannot traverse non-object property '{key}'.")
+			if segments[-1] not in container:
+				return
+			patch: Any = None
+			for key in reversed(segments):
+				patch = {key: patch}
+			validate_property_mutation_payload(patch)
+			self._append_fragment(slot, PitItem({"Id": live.id, **patch}, invalidate=False))
 
 	def accept_live_changes(self, live: PitItem) -> bool:
 		"""Receives immediate notification of property/nested mutations from PitItem/ObservableDict."""
@@ -959,9 +983,16 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		Adds a PitItem as a new historical fragment.
 		If refresh_modified is True, refreshes Modified to UtcNow and adopts live item.
 		"""
+		if not refresh_modified:
+			# Preserve timestamps without granting historical deletion privileges.
+			if isinstance(item, (dict, PitItem)):
+				payload = item.to_dict() if isinstance(item, PitItem) else item
+				reject_null_properties(payload)
+				if payload.get("Deleted") or payload.get("deleted"):
+					raise ValueError("Use delete_item or add_historical for an existing tombstone.")
 		return self._add(item, refresh_modified)
 
-	def _add(self, item, refresh_modified, decision=False):
+	def _add(self, item, refresh_modified, decision=False, *, deleting=False):
 		if not decision and isinstance(item, (dict, PitItem)) and revisions.is_decision(item):
 			raise ValueError("Reserved decision fragment.")
 		if not isinstance(item, PitItem):
@@ -989,7 +1020,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 					return self._flush_live_item(slot)
 				return False
 
-		if refresh_modified:
+		if refresh_modified and not deleting:
 			item.ensure_valid_for_live_add()
 
 		with self._locker:
@@ -1009,9 +1040,9 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 				adopt_item=item if adopt else None,
 			)
 
-	def add_historical(self, item: PitItem) -> bool:
+	def add_historical(self, item: PitItem | dict[str, Any]) -> bool:
 		"""Adds a fragment while preserving its original Modified timestamp intact."""
-		return self.add(item, refresh_modified=False)
+		return self._add(item, refresh_modified=False)
 
 	def delete_item(self, item_id: str, by: str | None = None, backdate_100: bool = False) -> bool:
 		"""
@@ -1020,7 +1051,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 		"""
 		tombstone = PitItem(id=item_id)
 		if tombstone.delete(by=by, backdate_100=backdate_100):
-			res = self.add(tombstone, refresh_modified=True)
+			res = self._add(tombstone, refresh_modified=True, deleting=True)
 			# _append_fragment reconciles the tombstone into the live item under
 			# the engine's refresh guard. Do not reassign its protected property.
 			return res

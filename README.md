@@ -277,3 +277,12 @@ python3 tests/run_all.py
 # Run a specific declarative parity suite directly:
 python3 -m tests.sequence_runner tests/suites/01_persistence_and_crud.json5
 ```
+
+## Sparse changes and explicit deletion
+
+A patch merges objects recursively. Assigning a property replaces that value,
+including its nested fields. An empty list replaces the previous list.
+Omit unchanged keys. A null property rejects the change. Delete a property
+explicitly on the live item or use the CLI `delete-property` command.
+
+See the [migration examples and history contract](https://github.com/Burkhardt/RAIkeep/blob/main/doc/DECISION_CR124_Explicit_Deletion_and_Migration.md).

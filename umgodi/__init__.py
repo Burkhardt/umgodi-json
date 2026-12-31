@@ -27,7 +27,7 @@ from .audit import (
 from .config import DEFAULT_CONFIG_FILE_LOCATION, InqConfig, missing_configuration_diagnostic
 from .history import PitItems
 from .icons import Icons
-from .item import PitItem
+from .item import NullPropertyError, PitItem
 from .store import (
 	MutationTrackingMode,
 	Pit,
@@ -43,6 +43,7 @@ from .store import (
 __version__ = "5.2.0"
 
 __all__ = [
+	"NullPropertyError",
 	"Pit",
 	"PitSaveOutcome",
 	"PitSaveResult",

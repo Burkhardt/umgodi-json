@@ -109,7 +109,7 @@ def test_partial_null_fragment_deletes_only_that_attribute(pit_test_root: Path) 
 
 		deletion = PitItem(id=item_id)
 		deletion.delete_property("A")
-		pit.add(deletion)
+		pit.add_historical(deletion)
 		pit.save(force=True)
 
 		projected = pit.get(item_id)

@@ -220,11 +220,11 @@ def test_native_mutations_work_with_observable_list_and_preserve_sparse_history(
 		pit.add(item)
 
 		item["Extra"] = 1
-		del item["Extra"]
-		item["Role"] = None
+		item.delete_property("Extra")
+		item.delete_property("Role")
 		assert item.get("Role") is None
 
-		del item["Who"]["Owner"]
+		item.delete_property_path("Who.Owner")
 		item["Tags"].append("second")
 
 		assert len(pit.historic_items["Ego"].history) == 6
