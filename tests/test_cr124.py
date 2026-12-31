@@ -37,7 +37,7 @@ def test_school(initial, pit_test_root):
 
 def test_vasco_and_live_removals(pit_test_root):
 	with Pit.open(InqPath.from_directory(pit_test_root / "Person"), unflagged=True) as pit:
-		pit.add({"Id": "A", **data["vasco"], **data["live"]})
+		pit.add({"Id": "A", **data["vasco"], **data["live"], "Deep": {"B": {"C": 1}}})
 		item = pit["A"]
 		before = item.to_dict()
 		with pytest.raises(NullPropertyError):
@@ -45,8 +45,10 @@ def test_vasco_and_live_removals(pit_test_root):
 		for patch in (data["mixed"], data["nested"], {"Id": "A", "F": None}):
 			with pytest.raises(NullPropertyError):
 				item.set_property(patch)
-		with pytest.raises(ValueError):
+		with pytest.raises(ValueError, match=r"Cannot remove 'Who\.A' directly"):
 			del item["Who"]["A"]
+		with pytest.raises(ValueError, match=r"Cannot remove 'Deep\.B\.C' directly"):
+			del item["Deep"]["B"]["C"]
 		with pytest.raises(ValueError):
 			item["Who"]["A"] = None
 		delta = PitItem(id="A")

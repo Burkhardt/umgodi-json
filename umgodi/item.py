@@ -446,7 +446,7 @@ class PitItem(MutableMapping[str, Any]):
 				if key not in current:
 					raise ValueError(f"Cannot remove '{prefix}{key}' directly. Use delete_property or delete_property_path.")
 				if isinstance(value, dict) and isinstance(current[key], dict):
-					visit(value, current[key], prefix + ".")
+					visit(value, current[key], prefix + key + ".")
 		visit(before, self._data, "")
 
 	def _reconcile_from(self, source: PitItem | dict[str, Any]) -> None:
