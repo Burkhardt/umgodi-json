@@ -659,7 +659,7 @@ class Pit(JsonPitBase, MutableMapping[str, PitItem], metaclass=PitMeta):
 					raise TombstoneError(f"Cannot traverse non-object property '{key}'.")
 			if segments[-1] not in container:
 				return
-			patch: Any = None
+			patch: Any = "" if segments == ["Note"] else None
 			for key in reversed(segments):
 				patch = {key: patch}
 			validate_property_mutation_payload(patch)

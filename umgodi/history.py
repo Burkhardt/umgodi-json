@@ -167,7 +167,7 @@ class PitItems(Sequence[PitItem]):
 			if not with_deleted:
 				return None
 			return PitItem(
-				{"Id": newest.id, "Modified": newest.modified, "Deleted": True},
+				{"Id": newest.id, "Modified": newest.modified, "Deleted": True, "Note": ""},
 				invalidate=False,
 			)
 
@@ -181,15 +181,15 @@ class PitItems(Sequence[PitItem]):
 		for idx in range(end_exclusive - 1, start_idx - 1, -1):
 			frag_dict = self._history[idx].to_dict()
 			for prop_name, prop_val in frag_dict.items():
-				if prop_name in ("Id", "Modified", "Deleted", "Note"):
+				if prop_name in ("Id", "Modified", "Deleted"):
 					continue
 				apply_projected_property(accumulator, prop_name, prop_val)
 
 		accumulator["Id"] = newest.id
 		accumulator["Modified"] = newest.modified
 		accumulator["Deleted"] = False
-		if newest.note:
-			accumulator["Note"] = newest.note
+		note = accumulator.get("Note")
+		accumulator["Note"] = "" if note is None else str(note)
 
 		return PitItem(accumulator, invalidate=False)
 

@@ -24,6 +24,9 @@ from .canonical import (
 from .exceptions import ProtectedAttributeError, TombstoneError
 
 
+_OMITTED_NOTE = object()
+
+
 class TimestampedValue:
 	"""
 	Value with an attached timestamp and round-trip string format.
@@ -276,12 +279,14 @@ class PitItem(MutableMapping[str, Any]):
 		initial: dict[str, Any] | PitItem | str | None = None,
 		*,
 		id: str | None = None,
-		note: str = "",
+		note: str | object = _OMITTED_NOTE,
 		deleted: bool = False,
 		modified: datetime.datetime | None = None,
 		invalidate: bool = True,
 		pit: Any | None = None,
 	) -> None:
+		if note is None:
+			reject_null_properties({"Note": note})
 		self._data: dict[str, Any] = {}
 		self._dirty: bool = False
 		self._missing_revision_time = False
@@ -305,7 +310,7 @@ class PitItem(MutableMapping[str, Any]):
 				self._pit_ref = weakref.ref(pit)
 			if id is not None:
 				self._data["Id"] = id
-			if note:
+			if note is not _OMITTED_NOTE:
 				self._data["Note"] = note
 			if modified is not None:
 				self.modified = modified
@@ -351,7 +356,7 @@ class PitItem(MutableMapping[str, Any]):
 		if "Id" not in self._data:
 			self._data["Id"] = ""
 
-		if note:
+		if note is not _OMITTED_NOTE:
 			self._data["Note"] = note
 		elif "Note" not in self._data and "note" in self._data:
 			self._data["Note"] = self._data.pop("note")
@@ -460,8 +465,6 @@ class PitItem(MutableMapping[str, Any]):
 				self.modified = parse_iso_timestamp(mod) if isinstance(mod, str) else mod
 			if "Deleted" in src_dict:
 				self.deleted = bool(src_dict["Deleted"])
-			if "Note" in src_dict:
-				self.note = str(src_dict["Note"])
 			self._remember_buckets()
 		finally:
 			self._refreshing = False
@@ -521,10 +524,12 @@ class PitItem(MutableMapping[str, Any]):
 
 	@property
 	def note(self) -> str:
-		return str(self._data.get("Note", ""))
+		value = self._data.get("Note")
+		return "" if value is None else str(value)
 
 	@note.setter
 	def note(self, value: str) -> None:
+		reject_null_properties({"Note": value})
 		self._data["Note"] = str(value)
 
 	# --- Dirty Tracking ---
@@ -773,10 +778,7 @@ class PitItem(MutableMapping[str, Any]):
 		result["Id"] = self.id
 		result["Modified"] = format_iso_timestamp(self.modified)
 		result["Deleted"] = self.deleted
-		if self.note:
-			result["Note"] = self.note
-		elif "Note" in result and not result["Note"]:
-			del result["Note"]
+		# Preserve omission, explicit empty text and historical null distinctly.
 		return result
 
 	def to_json(self, indent: int | None = None) -> str:
@@ -812,7 +814,7 @@ class PitItem(MutableMapping[str, Any]):
 		elif value is None and self.pit is not None:
 			reject_null_properties({key: value})
 		elif key == "Note":
-			self.note = str(value)
+			self.note = value
 		else:
 			self._data[key] = _wrap_observable(value, self._on_mutation)
 			if self.pit is None:

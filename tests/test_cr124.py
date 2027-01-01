@@ -100,3 +100,30 @@ def test_invalid_last_row_or_group(pit_test_root):
 	for args in (["Person", "-s", str(pit_test_root / "Activity.json5")], ["--wwwa", "-s", str(pit_test_root)]):
 		assert main(["seed", *args, "-r", str(root), "-n"]) != 0
 		assert not root.exists()
+
+
+def test_cr127_note_intent(pit_test_root):
+	path = InqPath.from_directory(pit_test_root / "Notes")
+	with Pit.open(path, unflagged=True) as pit:
+		pit.add(PitItem({"Id": "B", "Note": 0}))
+		assert pit["B"].to_dict()["Note"] == "0"
+		pit.add(PitItem("A", note="first"))
+		pit.add(PitItem("A"))
+		assert "Note" not in pit.historic_items["A"][0].to_dict()
+		assert pit["A"].note == "first"
+		pit.add(PitItem("A", note=""))
+		assert pit["A"].to_dict()["Note"] == ""
+		item = pit["A"]
+		item.note = "again"
+		with pytest.raises(NullPropertyError):
+			item.note = data["mixed"]["What"]
+		with pytest.raises(NullPropertyError):
+			PitItem("A", note=None)
+		item["Votes"] = {"7011": 1}
+		item.delete_property_path("Note")
+		assert item.to_dict()["Note"] == ""
+		pit.save()
+	with Pit.open(path, unflagged=True) as pit:
+		assert pit["A"].to_dict()["Note"] == ""
+		assert pit.historic_items["A"][0].to_dict()["Note"] == ""
+		assert pit.historic_items["A"][2].note == "again"
