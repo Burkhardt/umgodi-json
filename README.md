@@ -76,11 +76,11 @@ not against the projected state. A sparse patch matching projected values may
 therefore still append a fragment; distributed ordering and tombstones are preserved.
 
 
-## Latest Version 5.2.2
+## Latest Version 5.2.3
 
-umgodi-json 5.2.2 is the active Python distributed-persistence distribution, aligned with the coordinated RAIkeep 5.2.2 release. Install via pipx install "umgodi-json==5.2.2"; expected command versions are jpit v5.2.2 and umgodi v5.2.2.
+umgodi-json 5.2.3 is the active Python distributed-persistence distribution, aligned with the coordinated RAIkeep 5.2.3 release. Install via pipx install "umgodi-json==5.2.3"; expected command versions are jpit v5.2.3 and umgodi v5.2.3.
 
-Latest release notes: [coordinated RAIkeep release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/umgodi-json_RELEASE_NOTES_5.x.md#522).
+Latest release notes: [coordinated RAIkeep release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/umgodi-json_RELEASE_NOTES_5.x.md#523).
 
 ## Previous Versions
 
@@ -120,7 +120,7 @@ Python 3.12 or newer is required.
 Install one environment for both commands:
 
 ```bash
-pipx install "umgodi-json==5.2.2"
+pipx install "umgodi-json==5.2.3"
 jpit --version
 umgodi --version
 ```
@@ -131,7 +131,7 @@ To upgrade:
 pipx upgrade umgodi-json
 ```
 
-The expected outputs are `jpit v5.2.2` and `umgodi v5.2.2`. Both commands come from the same distribution.
+The expected outputs are `jpit v5.2.3` and `umgodi v5.2.3`. Both commands come from the same distribution.
 
 On Ubuntu/Debian, install pipx with `sudo apt install pipx` if needed. On macOS,
 use `brew install pipx`. Run `pipx ensurepath` and start a new shell if the commands
@@ -143,7 +143,7 @@ are not on PATH. System Python may reject direct pip installation with
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install "umgodi-json==5.2.2"
+python -m pip install "umgodi-json==5.2.3"
 ```
 
 Use `import umgodi` in Python. Existing `jsonpit` environments can continue using the frozen 4.6.3 release.

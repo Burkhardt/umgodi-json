@@ -40,7 +40,7 @@ from .store import (
 	parse_and_validate_seed_payload,
 )
 
-__version__ = "5.2.2"
+__version__ = "5.2.3"
 
 __all__ = [
 	"NullPropertyError",
